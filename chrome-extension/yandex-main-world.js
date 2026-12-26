@@ -385,7 +385,12 @@
       const refs = asArray(detail);
       return { detail, refs };
     };
-    const first = await getPage(1);
+    let first = await getPage(1);
+    const firstDeclaredTotal = Number(first.detail?.trackCount ?? first.detail?.track_count ?? totalFromCatalog ?? 0);
+    if ((!first.refs || first.refs.length === 0) && firstDeclaredTotal > 0) {
+      const zeroPage = await getPage(0).catch(() => null);
+      if (zeroPage?.refs?.length) first = zeroPage;
+    }
     const refs = first.refs;
     const detailTotal = first.detail?.trackCount ?? first.detail?.track_count;
     // Virtual collections can expose stale counts on both list and detail. The

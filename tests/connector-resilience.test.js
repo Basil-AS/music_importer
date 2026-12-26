@@ -305,3 +305,116 @@ test('service-worker keeps confirmed playlists and isolates explicitly failed pl
   assert.equal(saved.completeness.skippedPlaylistsCount, 1);
   assert.equal(saved.completeness.playlistItemsConfirmed, true);
 });
+
+test('Zvuk falls back to getCollectionIds + getPlaylists when page-2 cursor returns DOWNSTREAM_SERVICE_ERROR', async () => {
+  const zvukSource = fs.readFileSync(path.join(__dirname, '..', 'chrome-extension', 'main-world.js'), 'utf8');
+  const listeners = [];
+  const messages = [];
+  let fallbackIdsCalled = false;
+  let fallbackPlaylistsCalled = false;
+
+  const win = {
+    location: { origin: 'https://zvuk.com', pathname: '/collection', href: 'https://zvuk.com/collection' },
+    document: { documentElement: { scrollHeight: 1000 }, body: { scrollHeight: 1000 } },
+    innerHeight: 800,
+    scrollY: 0,
+    scrollTo() {},
+    addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
+    postMessage(data) {
+      messages.push(data);
+      if (data?.source === 'music-importer-zvuk' && data.captureAckId) {
+        queueMicrotask(() => listeners.forEach((fn) => fn({
+          source: win, origin: 'https://zvuk.com',
+          data: { source: 'music-importer-zvuk', type: 'capture-ack', captureAckId: data.captureAckId, ok: true },
+        })));
+      }
+    },
+    fetch: async (_url, init = {}) => {
+      const req = JSON.parse(init.body || '{}');
+      if (req.operationName === 'getCollectionIds') {
+        fallbackIdsCalled = true;
+        return {
+          ok: true, status: 200, headers: new Headers(),
+          async json() { return { data: { collection: { playlists: [{ id: 'pl-1' }, { id: 'pl-2' }] } } }; },
+        };
+      }
+      if (req.operationName === 'getPlaylists') {
+        fallbackPlaylistsCalled = true;
+        return {
+          ok: true, status: 200, headers: new Headers(),
+          async json() {
+            return {
+              data: {
+                playlists: [
+                  { id: 'pl-1', title: 'Playlist 1', trackCount: 10 },
+                  { id: 'pl-2', title: 'Playlist 2', trackCount: 5 },
+                ],
+              },
+            };
+          },
+        };
+      }
+      if (req.variables?.after === 'cursor-2') {
+        return {
+          ok: true, status: 200, headers: new Headers(),
+          async json() {
+            return { errors: [{ message: 'Downstream failure', extensions: { code: 'DOWNSTREAM_SERVICE_ERROR' } }] };
+          },
+        };
+      }
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        clone() { return this; },
+        async json() {
+          return {
+            data: {
+              paginatedCollection: {
+                playlists: {
+                  items: [{ id: 'pl-1', title: 'Playlist 1', trackCount: 10 }],
+                  page: { hasNextPage: true, endCursor: 'cursor-2' },
+                },
+              },
+            },
+          };
+        },
+      };
+    },
+    XMLHttpRequest: class { open() {} send() {} setRequestHeader() {} addEventListener() {} },
+    Headers, Request, URL, URLSearchParams, AbortController, setTimeout: (fn) => setTimeout(fn, 1), clearTimeout,
+  };
+  win.window = win;
+  vm.runInNewContext(zvukSource, {
+    window: win, document: win.document, location: win.location,
+    XMLHttpRequest: win.XMLHttpRequest, Headers, Request, URL, URLSearchParams, AbortController,
+    setTimeout: win.setTimeout, clearTimeout,
+    console, Map, Set, Promise, Date, Math, Number, String, Array, Object, Error, RegExp, JSON,
+  });
+
+  // Enable capture mode
+  listeners.forEach((fn) => fn({
+    source: win, origin: 'https://zvuk.com',
+    data: { source: 'music-importer-zvuk', type: 'start' },
+  }));
+
+  // Trigger intercepted page-1 getPaginatedCollectionAll request
+  await win.fetch('https://zvuk.com/api/v1/graphql', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      operationName: 'getPaginatedCollectionAll',
+      variables: { after: null, first: 20 },
+    }),
+  });
+
+  for (let i = 0; i < 200; i += 1) {
+    if (messages.some((m) => m.type === 'collection-scroll-end' || m.type === 'collection-read-error')) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  assert.equal(fallbackIdsCalled, true);
+  assert.equal(fallbackPlaylistsCalled, true);
+  assert.ok(messages.some((m) => m.type === 'collection-scroll-end'), 'should finish collection scan via fallback');
+  assert.ok(!messages.some((m) => m.type === 'collection-read-error'), 'should not emit collection-read-error');
+  const savedPlaylists = messages.filter((m) => m.type === 'playlist-list-page').flatMap((m) => m.playlists || []);
+  assert.ok(savedPlaylists.some((p) => p.id === 'pl-2'), 'should include page-2 playlist recovered via fallback');
+});
