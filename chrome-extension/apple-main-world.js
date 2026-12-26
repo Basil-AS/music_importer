@@ -171,7 +171,7 @@
     return `${url.pathname}${url.search}`;
   }
 
-  async function readPages(initialPath, label, { extend = [] } = {}) {
+  async function readPages(initialPath, label, { extend = [], allow404Empty = false } = {}) {
     const rows = [];
     const seen = new Set();
     let path = addExtendedAttributes(initialPath, extend);
@@ -180,16 +180,26 @@
       path = addExtendedAttributes(path, extend);
       if (seen.has(path)) throw new Error(`Apple Music повторил страницу при чтении: ${label}.`);
       seen.add(path);
-      const payload = await request(path);
+      let payload;
+      try {
+        payload = await request(path);
+      } catch (error) {
+        if (allow404Empty && Number(error?.status) === 404 && rows.length === 0) {
+          return { rows: [], total: 0 };
+        }
+        throw error;
+      }
       const total = payload.meta?.total;
       if (Number.isInteger(total)) {
         if (expectedTotal !== null && expectedTotal !== total) throw new Error(`Apple Music изменил число элементов во время чтения: ${label}.`);
         expectedTotal = total;
       }
-      rows.push(...payload.data);
+      const data = Array.isArray(payload.data) ? payload.data : [];
+      rows.push(...data);
       post('scan-progress', { message: `${label}: ${rows.length}${expectedTotal === null ? '' : ` из ${expectedTotal}`}.` });
       path = safeNext(payload.next);
     }
+    if (expectedTotal === null && rows.length === 0) return { rows: [], total: 0 };
     if (expectedTotal === null || rows.length !== expectedTotal) throw new Error(`Apple Music не подтвердил полноту списка: ${label}.`);
     return { rows, total: expectedTotal };
   }
@@ -204,9 +214,9 @@
   function normalizeTrack(row, position = null) {
     const attributes = row?.attributes || {};
     const title = String(attributes.name || '').trim();
-    const artist = String(attributes.artistName || '').trim();
+    const artist = String(attributes.artistName || '').trim() || 'Unknown Artist';
     const id = String(row?.id || '').trim();
-    if (!title || !artist || !id) throw new Error('В библиотеке Apple Music найден трек без ID, названия или артиста.');
+    if (!title || !id) throw new Error('В библиотеке Apple Music найден трек без ID или названия.');
     const catalogRelationship = row?.relationships?.catalog?.data;
     const catalogId = String(attributes.playParams?.id || attributes.catalogId || (Array.isArray(catalogRelationship) ? catalogRelationship[0]?.id : '') || '');
     return {
@@ -260,7 +270,11 @@
     const id = String(playlist?.id || '');
     const name = String(playlist?.attributes?.name || '');
     if (!id || !name) throw new Error('В каталоге Apple Music найден плейлист без ID или названия.');
-    const result = await readPages(`/v1/me/library/playlists/${encodeURIComponent(id)}/tracks?limit=${pageSize}`, `Плейлист ${playlistIndex + 1} из ${playlistTotal}`);
+    const result = await readPages(
+      `/v1/me/library/playlists/${encodeURIComponent(id)}/tracks?limit=${pageSize}`,
+      `Плейлист ${playlistIndex + 1} из ${playlistTotal}`,
+      { allow404Empty: true },
+    );
     const tracks = result.rows.map((row, position) => normalizeTrack(row, position));
     return { id, title: name, name, trackCount: result.total, complete: true, tracks };
   }
@@ -277,16 +291,57 @@
       ]);
       requireUniqueResourceIds(librarySongs.rows, 'песен');
       requireUniqueResourceIds(playlistCatalog.rows, 'плейлистов');
-      const unclassifiedFavorites = librarySongs.rows.filter((row) => typeof row?.attributes?.inFavorites !== 'boolean').length;
-      if (unclassifiedFavorites) {
-        throw new Error(`Apple Music не сообщил статус избранного для ${unclassifiedFavorites} песен; полный снимок не сохранён.`);
-      }
+      // Apple Music legitimately omits `inFavorites` on non-favorited / uploaded library songs;
+      // treat explicit `true` as favorite and record the count of omitted flags instead of aborting.
+      const unclassifiedFavoritesCount = librarySongs.rows.filter((row) => typeof row?.attributes?.inFavorites !== 'boolean').length;
       const tracks = librarySongs.rows.map((row) => normalizeTrack(row)).filter((track) => track.inFavorites);
+      post('favorites-snapshot', {
+        payload: {
+          schemaVersion: 1,
+          service: 'apple-music',
+          collection: { type: 'library', name: 'Только лайки' },
+          partialScope: 'favorites',
+          completeness: {
+            confirmed: false,
+            favoritesConfirmed: true,
+            favoritesCount: tracks.length,
+            catalogConfirmed: false,
+            librarySongsConfirmed: true,
+            librarySongsCount: librarySongs.total,
+            ...(unclassifiedFavoritesCount ? { unclassifiedFavoritesCount } : {}),
+            playlistItemsConfirmed: false,
+            playlistItemsTotal: null,
+            albumsConfirmed: false,
+            albumsCount: null,
+          },
+          tracks: tracks.map((track) => ({ ...track, collectionType: 'favorites' })),
+          playlists: [],
+        },
+      });
       const playlists = [];
+      let firstPlaylistError = null;
       for (const [index, playlist] of playlistCatalog.rows.entries()) {
-        playlists.push(await readPlaylist(playlist, index, playlistCatalog.total));
+        try {
+          playlists.push(await readPlaylist(playlist, index, playlistCatalog.total));
+        } catch (error) {
+          if (!firstPlaylistError) firstPlaylistError = error;
+          playlists.push({
+            id: String(playlist?.id || `apple-playlist-${index}`),
+            title: String(playlist?.attributes?.name || `Плейлист ${index + 1}`),
+            name: String(playlist?.attributes?.name || `Плейлист ${index + 1}`),
+            trackCount: 0,
+            complete: false,
+            error: error instanceof Error ? error.message.slice(0, 300) : 'Не удалось прочитать плейлист Apple Music.',
+            tracks: [],
+          });
+        }
       }
-      const playlistItemsConfirmed = playlists.every((playlist) => playlist.complete && playlist.trackCount === playlist.tracks.length);
+      const completePlaylists = playlists.filter((playlist) => playlist.complete && playlist.trackCount === playlist.tracks.length);
+      if (playlistCatalog.rows.length > 0 && completePlaylists.length === 0 && firstPlaylistError) {
+        throw firstPlaylistError;
+      }
+      const skippedPlaylistsCount = playlists.length - completePlaylists.length;
+      const playlistItemsConfirmed = skippedPlaylistsCount === 0;
       return {
         schemaVersion: 1,
         service: 'apple-music',
@@ -298,8 +353,10 @@
           catalogConfirmed: true,
           librarySongsConfirmed: true,
           librarySongsCount: librarySongs.total,
+          ...(unclassifiedFavoritesCount ? { unclassifiedFavoritesCount } : {}),
           playlistItemsConfirmed,
-          playlistItemsTotal: playlists.length,
+          playlistItemsTotal: completePlaylists.length,
+          ...(skippedPlaylistsCount ? { skippedPlaylistsCount } : {}),
           albumsConfirmed: !albumRead.error,
           albumsCount: albumRead.items ? albumRead.items.length : 0,
         },

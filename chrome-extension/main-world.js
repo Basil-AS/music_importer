@@ -309,8 +309,8 @@
             variables: {
               ...requestBody.variables,
               after: cursor,
-              withPlaylists: section === 'playlists',
-              withReleases: section === 'releases',
+              ...(Object.hasOwn(requestBody.variables, 'withPlaylists') ? { withPlaylists: section === 'playlists' } : {}),
+              ...(Object.hasOwn(requestBody.variables, 'withReleases') ? { withReleases: section === 'releases' } : {}),
             },
           }),
           signal: controller.signal,
@@ -356,6 +356,59 @@
       }
     }
     throw Object.assign(new Error('Не удалось загрузить следующую страницу каталога Звука.'), { paginationFailed: true });
+  }
+
+  async function fetchPlaylistCatalogFallback(url, init) {
+    const postGraphql = async (operationName, query, variables = {}) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const response = await originalFetch.call(window, url, {
+          ...init,
+          method: 'POST',
+          credentials: init?.credentials || 'include',
+          body: JSON.stringify({ operationName, query, variables }),
+          signal: controller.signal,
+        });
+        if (!response.ok) return null;
+        const payload = await response.json();
+        if (payload?.errors?.length || !payload?.data) return null;
+        return payload.data;
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const idsData = await postGraphql('getCollectionIds', 'query getCollectionIds { collection { playlists { id } } }');
+    const rawIds = idsData?.collection?.playlists;
+    if (!Array.isArray(rawIds)) return null;
+    const ids = [...new Set(rawIds.map((item) => String(item?.id || '').trim()).filter(Boolean))];
+    if (!ids.length) return [];
+
+    const playlists = [];
+    for (let offset = 0; offset < ids.length; offset += 50) {
+      const batch = ids.slice(offset, offset + 50);
+      const data = await postGraphql(
+        'getPlaylists',
+        'query getPlaylists($ids: [ID!]!) { playlists(ids: $ids) { id title trackCount } }',
+        { ids: batch },
+      );
+      const rows = data?.playlists || data?.getPlaylists;
+      if (!Array.isArray(rows)) return null;
+      for (const playlist of rows) {
+        const id = String(playlist?.id || '').trim();
+        const title = String(playlist?.title || '').trim();
+        if (!id || !title) continue;
+        playlists.push({
+          id,
+          title,
+          trackCount: Number.isInteger(playlist?.trackCount) ? playlist.trackCount : null,
+        });
+      }
+    }
+    return playlists;
   }
 
   async function continueCollectionScan(url, init, bodyText, firstPage, reported) {
@@ -416,7 +469,25 @@
             throw Object.assign(new Error('Превышен предел страниц каталога Звука.'), { invalidPagination: true });
           }
           seenCursors[section].add(cursor);
-          const payload = await fetchCollectionCursorPage(url, init, requestBody, cursor, section);
+          let payload;
+          try {
+            payload = await fetchCollectionCursorPage(url, init, requestBody, cursor, section);
+          } catch (cursorError) {
+            if (section === 'playlists' && cursorError?.graphqlError === true) {
+              const fallbackPlaylists = await fetchPlaylistCatalogFallback(url, init);
+              if (Array.isArray(fallbackPlaylists)) {
+                if (!await saveCollectionPage({ playlists: fallbackPlaylists, playlistHasMore: false }, 'playlists')) {
+                  throw Object.assign(new Error('Приложение не подтвердило сохранение каталога плейлистов Звука.'), { paginationFailed: true });
+                }
+                pagesRead += 1;
+                if (!await postWithAck('scan-progress', {
+                  phase: 'playlists', message: `Каталог Звука: загружено плейлистов ${fallbackPlaylists.length} (через getCollectionIds).`,
+                })) throw Object.assign(new Error('Приложение не подтвердило прогресс каталога Звука.'), { paginationFailed: true });
+                break;
+              }
+            }
+            throw cursorError;
+          }
           const pageOperation = {
             ...operation,
             variables: {

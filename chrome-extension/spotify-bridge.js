@@ -1,6 +1,6 @@
 (() => {
   const marker = 'music-importer-spotify';
-  const accepted = new Set(['scan-progress', 'library-snapshot', 'scan-error']);
+  const accepted = new Set(['scan-progress', 'favorites-snapshot', 'library-snapshot', 'scan-error']);
   const pendingCommands = new Map();
   let reloadScheduled = false;
 

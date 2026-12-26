@@ -382,96 +382,270 @@
     };
   }
 
-  async function readFavorites() {
-    const tracksData = [];
-    let total = null;
-    let lastPageData = null;
-    let lastOffset = 0;
-    for (let offset = 0; total === null || offset < total;) {
-      await providerProgress('favorites', `Читаем Spotify Liked Songs: страница с ${offset + 1}…`);
-      const data = await query('fetchLibraryTracks', { offset, limit: pageSize });
-      lastPageData = data;
-      lastOffset = offset;
-      const library = data?.me?.library?.tracks;
-      if (!Array.isArray(library?.items) || !Number.isInteger(library.totalCount)) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'invalid_page_shape', 'Неожиданный ответ Spotify с любимыми треками.', data);
-      if (total !== null && total !== library.totalCount) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'total_changed', 'Spotify изменил число любимых треков во время чтения.', data);
-      const pageOffset = Number(library?.pagingInfo?.offset ?? offset);
-      if (!Number.isInteger(pageOffset) || pageOffset !== offset) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'unexpected_offset', 'Spotify вернул неверное смещение страницы любимых треков.', data);
-      total = library.totalCount;
-      tracksData.push(...library.items);
-      await providerProgress('favorites', `Собираем Spotify Liked Songs: ${Math.min(tracksData.length, total)} из ${total}.`);
-      if (library.items.length === 0 && offset < total) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'empty_page', 'Spotify вернул пустую страницу до конца библиотеки.', data);
-      offset = pageOffset + library.items.length;
-    }
-    const tracks = tracksData.map((row) => trackFrom(row?.track?.data, row?.track?._uri)).filter(Boolean);
-    const unique = new Set(tracks.map((track) => track.id));
-    if (tracks.length !== total || unique.size !== tracks.length) {
-      failScanShape('fetchLibraryTracks', { offset: lastOffset, limit: pageSize }, 'track_count_mismatch', 'Число любимых треков Spotify не сошлось с totalCount.', lastPageData);
-    }
-    return { tracks, total };
+  function normalizePlaylistUri(value) {
+    const raw = String(value || '').trim();
+    if (raw.startsWith('spotify:playlist:')) return raw;
+    const legacy = /^spotify:user:[^:]+:playlist:([A-Za-z0-9]+)$/.exec(raw);
+    if (legacy) return `spotify:playlist:${legacy[1]}`;
+    return '';
   }
 
-  async function readPlaylists() {
-    const playlists = [];
+  function playlistIdFromUri(uri) {
+    const normalized = normalizePlaylistUri(uri);
+    return normalized ? normalized.slice('spotify:playlist:'.length) : '';
+  }
+
+  function extractLibraryV3Playlist(row) {
+    const wrapper = row?.item || row?.itemV2 || row;
+    const itemData = wrapper?.data || wrapper || {};
+    const uri = normalizePlaylistUri(
+      wrapper?._uri || itemData?.uri || wrapper?.uri || row?._uri || row?.uri
+      || (itemData?.id && itemData?.__typename === 'Playlist' ? `spotify:playlist:${itemData.id}` : ''),
+    );
+    if (!uri) return null;
+    const totalLength = Number.isInteger(itemData?.totalLength)
+      ? itemData.totalLength
+      : Number.isInteger(itemData?.tracks?.total)
+        ? itemData.tracks.total
+        : Number.isInteger(itemData?.content?.totalCount)
+          ? itemData.content.totalCount
+          : null;
+    return {
+      id: uri,
+      title: String(itemData?.name || wrapper?.name || row?.name || ''),
+      trackCount: totalLength,
+    };
+  }
+
+  async function readFavoritesViaRest() {
+    const tracks = [];
+    const seen = new Set();
     let total = null;
-    let lastPageData = null;
-    let lastOffset = 0;
     for (let offset = 0; total === null || offset < total;) {
-      await providerProgress('playlists', `Читаем каталог плейлистов Spotify: страница с ${offset + 1}…`);
-      const data = await query('libraryV3', {
-        filters: ['Playlists'], order: null, textFilter: '',
-        features: ['LIKED_SONGS', 'YOUR_EPISODES_V2', 'PRERELEASES', 'EVENTS'],
-        limit: 50, offset, flatten: true, expandedFolders: [], folderUri: null,
-        includeFoldersWhenFlattening: false,
-      });
-      lastPageData = data;
-      lastOffset = offset;
-      const library = data?.me?.libraryV3;
-      if (!Array.isArray(library?.items) || !Number.isInteger(library.totalCount)) failScanShape('libraryV3', { offset, limit: 50 }, 'invalid_page_shape', 'Неожиданный ответ Spotify с каталогом плейлистов.', data);
-      if (total !== null && total !== library.totalCount) failScanShape('libraryV3', { offset, limit: 50 }, 'total_changed', 'Spotify изменил число плейлистов во время чтения.', data);
-      total = library.totalCount;
-      for (const row of library.items) {
-        const wrapper = row?.item;
-        const uri = String(wrapper?._uri || wrapper?.data?.uri || '');
-        if (!uri.startsWith('spotify:playlist:')) continue;
-        const data = wrapper?.data || {};
-        playlists.push({ id: uri, title: String(data.name || ''), trackCount: Number.isInteger(data.totalLength) ? data.totalLength : null });
+      await providerProgress('favorites', `Читаем Spotify Liked Songs (REST): страница с ${offset + 1}…`);
+      const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset), market: 'from_token' });
+      const page = await restRequest('GET', `https://api.spotify.com/v1/me/tracks?${params}`, 'meTracks');
+      if (!Array.isArray(page?.items) || !Number.isInteger(page.total)) {
+        failScanShape('meTracks', { offset, limit: pageSize }, 'invalid_page_shape', 'Неожиданный REST-ответ Spotify с любимыми треками.', page);
+      }
+      total = page.total;
+      for (const row of page.items) {
+        const track = trackFrom(row?.track);
+        if (!track || seen.has(track.id)) continue;
+        seen.add(track.id);
+        tracks.push(track);
+      }
+      await providerProgress('favorites', `Собираем Spotify Liked Songs: ${Math.min(offset + page.items.length, total)} из ${total}.`);
+      if (page.items.length === 0 && offset < total) break;
+      offset += page.items.length;
+    }
+    return { tracks, total: tracks.length };
+  }
+
+  async function readFavorites() {
+    try {
+      const tracksData = [];
+      let total = null;
+      let lastPageData = null;
+      let lastOffset = 0;
+      for (let offset = 0; total === null || offset < total;) {
+        await providerProgress('favorites', `Читаем Spotify Liked Songs: страница с ${offset + 1}…`);
+        const data = await query('fetchLibraryTracks', { offset, limit: pageSize });
+        lastPageData = data;
+        lastOffset = offset;
+        const library = data?.me?.library?.tracks;
+        if (!Array.isArray(library?.items) || !Number.isInteger(library.totalCount)) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'invalid_page_shape', 'Неожиданный ответ Spotify с любимыми треками.', data);
+        if (total !== null && total !== library.totalCount) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'total_changed', 'Spotify изменил число любимых треков во время чтения.', data);
+        const pageOffset = Number(library?.pagingInfo?.offset ?? offset);
+        if (!Number.isInteger(pageOffset) || pageOffset !== offset) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'unexpected_offset', 'Spotify вернул неверное смещение страницы любимых треков.', data);
+        total = library.totalCount;
+        tracksData.push(...library.items);
+        await providerProgress('favorites', `Собираем Spotify Liked Songs: ${Math.min(tracksData.length, total)} из ${total}.`);
+        if (library.items.length === 0 && offset < total) failScanShape('fetchLibraryTracks', { offset, limit: pageSize }, 'empty_page', 'Spotify вернул пустую страницу до конца библиотеки.', data);
+        offset = pageOffset + library.items.length;
+      }
+      const tracks = tracksData.map((row) => trackFrom(row?.track?.data, row?.track?._uri)).filter(Boolean);
+      const unique = new Set(tracks.map((track) => track.id));
+      if (tracks.length !== total || unique.size !== tracks.length) {
+        failScanShape('fetchLibraryTracks', { offset: lastOffset, limit: pageSize }, 'track_count_mismatch', 'Число любимых треков Spotify не сошлось с totalCount.', lastPageData);
+      }
+      return { tracks, total };
+    } catch (graphqlError) {
+      if (graphqlError?.status === 401) throw graphqlError;
+      const savedDiag = lastScanDiagnostic;
+      try {
+        return await readFavoritesViaRest();
+      } catch {
+        lastScanDiagnostic = savedDiag;
+        throw graphqlError;
+      }
+    }
+  }
+
+  async function readPlaylistsViaRest() {
+    const playlists = [];
+    const seen = new Set();
+    let total = null;
+    for (let offset = 0; total === null || offset < total;) {
+      await providerProgress('playlists', `Читаем каталог плейлистов Spotify (REST): страница с ${offset + 1}…`);
+      const params = new URLSearchParams({ limit: '50', offset: String(offset) });
+      const page = await restRequest('GET', `https://api.spotify.com/v1/me/playlists?${params}`, 'mePlaylists');
+      if (!Array.isArray(page?.items) || !Number.isInteger(page.total)) {
+        failScanShape('mePlaylists', { offset, limit: 50 }, 'invalid_page_shape', 'Неожиданный REST-ответ Spotify с каталогом плейлистов.', page);
+      }
+      total = page.total;
+      for (const row of page.items) {
+        const uri = normalizePlaylistUri(row?.uri || (row?.id ? `spotify:playlist:${row.id}` : ''));
+        if (!uri || seen.has(uri)) continue;
+        seen.add(uri);
+        const count = Number.isInteger(row?.tracks?.total) ? row.tracks.total : Number.isInteger(row?.items?.total) ? row.items.total : null;
+        playlists.push({ id: uri, title: String(row?.name || ''), trackCount: count });
       }
       await providerProgress('playlists', `Найдено плейлистов Spotify: ${playlists.length} из ${total}.`);
-      if (library.items.length === 0 && offset < total) failScanShape('libraryV3', { offset, limit: 50 }, 'empty_page', 'Spotify вернул пустую страницу каталога до конца.', data);
-      offset += library.items.length;
-    }
-    if (playlists.length !== total || new Set(playlists.map((playlist) => playlist.id)).size !== playlists.length) {
-      failScanShape('libraryV3', { offset: lastOffset, limit: 50 }, 'catalog_count_mismatch', 'Число или уникальность плейлистов Spotify не сошлись с totalCount.', lastPageData);
+      if (page.items.length === 0 && offset < total) break;
+      offset += page.items.length;
     }
     return playlists;
   }
 
-  async function readPlaylist(playlist) {
-    const rows = [];
-    let total = null;
-    let lastPageData = null;
-    let lastOffset = 0;
-    for (let offset = 0; total === null || offset < total;) {
-      await providerProgress('playlist-items', `Запрашиваем треки плейлиста «${playlist.title}» с позиции ${offset + 1}…`);
-      const data = await query('fetchPlaylistContents', { uri: playlist.id, offset, limit: pageSize, includeEpisodeContentRatingsV2: true });
-      lastPageData = data;
-      lastOffset = offset;
-      const page = data?.playlistV2?.content;
-      if (!Array.isArray(page?.items) || !Number.isInteger(page.totalCount)) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'invalid_page_shape', 'Неожиданный ответ плейлиста Spotify.', data);
-      if (total !== null && total !== page.totalCount) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'total_changed', 'Spotify изменил число элементов плейлиста во время чтения.', data);
-      total = page.totalCount;
-      const pageOffset = Number(page?.pagingInfo?.offset ?? offset);
-      if (pageOffset !== offset) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'unexpected_offset', 'Spotify вернул неверное смещение страницы плейлиста.', data);
-      rows.push(...page.items);
-      offset = pageOffset + page.items.length;
-      await providerProgress('playlist-items', `Читаем «${playlist.title}»: ${Math.min(rows.length, total)} из ${total}.`);
-      if (page.items.length === 0 && offset < total) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'empty_page', 'Spotify вернул пустую страницу плейлиста.', data);
+  async function readPlaylists() {
+    try {
+      const playlists = [];
+      const seenIds = new Set();
+      let seenRows = 0;
+      let nonPlaylistRows = 0;
+      let total = null;
+      let lastPageData = null;
+      let lastOffset = 0;
+      for (let offset = 0; total === null || offset < total;) {
+        await providerProgress('playlists', `Читаем каталог плейлистов Spotify: страница с ${offset + 1}…`);
+        const data = await query('libraryV3', {
+          filters: ['Playlists'], order: null, textFilter: '',
+          features: ['LIKED_SONGS', 'YOUR_EPISODES_V2', 'PRERELEASES', 'EVENTS'],
+          limit: 50, offset, flatten: true, expandedFolders: [], folderUri: null,
+          includeFoldersWhenFlattening: false,
+        });
+        lastPageData = data;
+        lastOffset = offset;
+        const library = data?.me?.libraryV3;
+        if (!Array.isArray(library?.items) || !Number.isInteger(library.totalCount)) failScanShape('libraryV3', { offset, limit: 50 }, 'invalid_page_shape', 'Неожиданный ответ Spotify с каталогом плейлистов.', data);
+        if (total !== null && total !== library.totalCount) failScanShape('libraryV3', { offset, limit: 50 }, 'total_changed', 'Spotify изменил число плейлистов во время чтения.', data);
+        total = library.totalCount;
+        for (const row of library.items) {
+          seenRows += 1;
+          const playlist = extractLibraryV3Playlist(row);
+          if (!playlist) {
+            nonPlaylistRows += 1;
+            continue;
+          }
+          if (seenIds.has(playlist.id)) continue;
+          seenIds.add(playlist.id);
+          playlists.push(playlist);
+        }
+        await providerProgress('playlists', `Найдено плейлистов Spotify: ${playlists.length} из ${total}.`);
+        if (library.items.length === 0 && offset < total) failScanShape('libraryV3', { offset, limit: 50 }, 'empty_page', 'Spotify вернул пустую страницу каталога до конца.', data);
+        offset += library.items.length;
+      }
+      // If libraryV3 returned items but zero recognized playlists (schema change), fall back to REST API.
+      if (total > 0 && playlists.length === 0 && nonPlaylistRows === seenRows) {
+        return await readPlaylistsViaRest();
+      }
+      if (seenRows !== total) {
+        failScanShape('libraryV3', { offset: lastOffset, limit: 50 }, 'catalog_count_mismatch', 'Число или уникальность плейлистов Spotify не сошлись с totalCount.', lastPageData);
+      }
+      return playlists;
+    } catch (graphqlError) {
+      if (graphqlError?.status === 401) throw graphqlError;
+      const savedDiag = lastScanDiagnostic;
+      try {
+        return await readPlaylistsViaRest();
+      } catch {
+        lastScanDiagnostic = savedDiag;
+        throw graphqlError;
+      }
     }
-    const tracks = rows.map((row) => trackFrom(row?.itemV2?.data)).filter(Boolean).map((track, position) => ({ ...track, position }));
-    const playlistTotal = total ?? 0;
-    if (rows.length !== playlistTotal || tracks.length !== rows.length) failScanShape('fetchPlaylistContents', { offset: lastOffset, limit: pageSize }, 'item_count_mismatch', 'Не все элементы плейлиста удалось прочитать.', lastPageData);
-    return { ...playlist, trackCount: playlistTotal, complete: true, tracks };
+  }
+
+  async function readPlaylistViaRest(playlist) {
+    const playlistId = playlistIdFromUri(playlist.id);
+    if (!playlistId) throw new Error('Некорректный URI плейлиста Spotify.');
+    const tracks = [];
+    let skippedNonTrackCount = 0;
+    let total = null;
+    for (let offset = 0; total === null || offset < total;) {
+      await providerProgress('playlist-items', `Запрашиваем треки «${playlist.title}» (REST) с позиции ${offset + 1}…`);
+      const params = new URLSearchParams({ limit: '100', offset: String(offset), market: 'from_token' });
+      const page = await restRequest('GET', `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}/tracks?${params}`, 'playlistTracks');
+      if (!Array.isArray(page?.items) || !Number.isInteger(page.total)) {
+        failScanShape('playlistTracks', { offset, limit: 100 }, 'invalid_page_shape', 'Неожиданный REST-ответ плейлиста Spotify.', page);
+      }
+      total = page.total;
+      for (const row of page.items) {
+        const track = trackFrom(row?.track || row?.item);
+        if (track) tracks.push({ ...track, position: tracks.length });
+        else skippedNonTrackCount += 1;
+      }
+      await providerProgress('playlist-items', `Читаем «${playlist.title}»: ${Math.min(offset + page.items.length, total)} из ${total}.`);
+      if (page.items.length === 0 && offset < total) break;
+      offset += page.items.length;
+    }
+    return { ...playlist, trackCount: tracks.length, complete: true, tracks, ...(skippedNonTrackCount ? { skippedNonTrackCount } : {}) };
+  }
+
+  async function readPlaylist(playlist) {
+    try {
+      const rows = [];
+      let total = null;
+      let lastPageData = null;
+      let lastOffset = 0;
+      for (let offset = 0; total === null || offset < total;) {
+        await providerProgress('playlist-items', `Запрашиваем треки плейлиста «${playlist.title}» с позиции ${offset + 1}…`);
+        const data = await query('fetchPlaylistContents', { uri: playlist.id, offset, limit: pageSize, includeEpisodeContentRatingsV2: true });
+        lastPageData = data;
+        lastOffset = offset;
+        const page = data?.playlistV2?.content;
+        if (!Array.isArray(page?.items) || !Number.isInteger(page.totalCount)) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'invalid_page_shape', 'Неожиданный ответ плейлиста Spotify.', data);
+        if (total !== null && total !== page.totalCount) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'total_changed', 'Spotify изменил число элементов плейлиста во время чтения.', data);
+        total = page.totalCount;
+        const pageOffset = Number(page?.pagingInfo?.offset ?? offset);
+        if (pageOffset !== offset) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'unexpected_offset', 'Spotify вернул неверное смещение страницы плейлиста.', data);
+        rows.push(...page.items);
+        offset = pageOffset + page.items.length;
+        await providerProgress('playlist-items', `Читаем «${playlist.title}»: ${Math.min(rows.length, total)} из ${total}.`);
+        if (page.items.length === 0 && offset < total) failScanShape('fetchPlaylistContents', { offset, limit: pageSize }, 'empty_page', 'Spotify вернул пустую страницу плейлиста.', data);
+      }
+      const tracks = [];
+      let skippedNonTrackCount = 0;
+      for (const row of rows) {
+        const itemData = row?.itemV2?.data;
+        const track = trackFrom(itemData);
+        if (track) {
+          tracks.push({ ...track, position: tracks.length });
+          continue;
+        }
+        const uri = String(itemData?.uri || '');
+        const typename = String(itemData?.__typename || '');
+        const isKnownNonTrack = !itemData || uri.startsWith('spotify:episode:') || uri.startsWith('spotify:local:')
+          || typename === 'Episode' || typename === 'LocalTrack' || typename === 'NotFound' || typename === 'RestrictedContent';
+        if (isKnownNonTrack) {
+          skippedNonTrackCount += 1;
+        } else {
+          failScanShape('fetchPlaylistContents', { offset: lastOffset, limit: pageSize }, 'item_count_mismatch', 'Не все элементы плейлиста удалось прочитать.', lastPageData);
+        }
+      }
+      const playlistTotal = total ?? 0;
+      if (rows.length !== playlistTotal) failScanShape('fetchPlaylistContents', { offset: lastOffset, limit: pageSize }, 'item_count_mismatch', 'Не все элементы плейлиста удалось прочитать.', lastPageData);
+      return { ...playlist, trackCount: tracks.length, complete: true, tracks, ...(skippedNonTrackCount ? { skippedNonTrackCount } : {}) };
+    } catch (graphqlError) {
+      if (graphqlError?.status === 401) throw graphqlError;
+      const savedDiag = lastScanDiagnostic;
+      try {
+        return await readPlaylistViaRest(playlist);
+      } catch {
+        lastScanDiagnostic = savedDiag;
+        throw graphqlError;
+      }
+    }
   }
 
   function spotifyCandidate(item) {
@@ -982,13 +1156,51 @@
       await waitForSession();
       await discoverHashes(['fetchLibraryTracks', 'libraryV3', 'fetchPlaylistContents']);
       const favorites = await readFavorites();
+      post('favorites-snapshot', {
+        payload: {
+          schemaVersion: 1,
+          service: 'spotify',
+          collection: { type: 'library', name: 'Только лайки' },
+          partialScope: 'favorites',
+          completeness: {
+            confirmed: false,
+            favoritesConfirmed: true,
+            favoritesCount: favorites.tracks.length,
+            catalogConfirmed: false,
+            playlistItemsConfirmed: false,
+            playlistItemsTotal: null,
+            albumsConfirmed: false,
+            albumsCount: null,
+          },
+          tracks: favorites.tracks.map((track) => ({ ...track, collectionType: 'favorites' })),
+          playlists: [],
+        },
+      });
       await providerProgress('playlists', `Лайки Spotify сверены: ${favorites.total}. Читаем каталог плейлистов…`);
       const playlistCatalog = await readPlaylists();
       const playlists = [];
+      let firstPlaylistError = null;
       for (const [index, playlist] of playlistCatalog.entries()) {
         await providerProgress('playlist-items', `Плейлист ${index + 1} из ${playlistCatalog.length}: ${playlist.title}.`);
-        playlists.push(await readPlaylist(playlist));
+        try {
+          playlists.push(await readPlaylist(playlist));
+        } catch (error) {
+          if (error?.status === 401) throw error;
+          if (!firstPlaylistError) firstPlaylistError = error;
+          playlists.push({
+            ...playlist,
+            trackCount: 0,
+            complete: false,
+            error: error instanceof Error ? error.message.slice(0, 300) : 'Не удалось прочитать плейлист Spotify.',
+            tracks: [],
+          });
+        }
       }
+      const completePlaylists = playlists.filter((playlist) => playlist.complete);
+      if (playlistCatalog.length > 0 && completePlaylists.length === 0 && firstPlaylistError) {
+        throw firstPlaylistError;
+      }
+      const skippedPlaylistsCount = playlists.length - completePlaylists.length;
       let albums = null;
       let albumsError = '';
       try { albums = await readSavedAlbums(); }
@@ -1002,8 +1214,9 @@
           favoritesConfirmed: true,
           favoritesCount: favorites.total,
           catalogConfirmed: true,
-          playlistItemsConfirmed: playlists.every((playlist) => playlist.complete),
-          playlistItemsTotal: playlists.length,
+          playlistItemsConfirmed: skippedPlaylistsCount === 0,
+          playlistItemsTotal: completePlaylists.length,
+          ...(skippedPlaylistsCount ? { skippedPlaylistsCount } : {}),
           albumsConfirmed: albums !== null,
           albumsCount: albums ? albums.total : null,
           ...(albumsError ? { albumsError } : {}),
