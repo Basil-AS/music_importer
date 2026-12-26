@@ -309,8 +309,8 @@
             variables: {
               ...requestBody.variables,
               after: cursor,
-              withPlaylists: section === 'playlists',
-              withReleases: section === 'releases',
+              ...(Object.hasOwn(requestBody.variables, 'withPlaylists') ? { withPlaylists: section === 'playlists' } : {}),
+              ...(Object.hasOwn(requestBody.variables, 'withReleases') ? { withReleases: section === 'releases' } : {}),
             },
           }),
           signal: controller.signal,

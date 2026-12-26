@@ -347,8 +347,8 @@
       throw new Error(`Полная карточка плейлиста «${title}» не подтвердила владельца, ревизию и число треков.`);
     }
     const ids = refs.map(trackId);
-    if (ids.some((id) => !id) || new Set(ids).size !== ids.length) {
-      throw new Error(`Полная карточка плейлиста «${title}» содержит пустые или повторные ID треков.`);
+    if (ids.some((id) => !id)) {
+      throw new Error(`Полная карточка плейлиста «${title}» содержит пустые ID треков.`);
     }
     const rows = refs.every((row) => (row?.track || row)?.title && (row?.track || row)?.artists)
       ? refs.map((row) => row?.track || row)
@@ -800,13 +800,33 @@
       }
       const unique = new Set();
       const playlists = [];
+      let firstPlaylistError = null;
       for (const [index, playlist] of playlistRows.entries()) {
         const key = `${playlist.uid ?? playlist.owner?.uid ?? uid}:${playlist.kind ?? playlist.id ?? ''}`;
         if (unique.has(key)) throw new Error('Каталог плейлистов Яндекс Музыки содержит повторный kind.');
         unique.add(key);
-        post('scan-progress', { phase: 'playlists', message: `Плейлист ${index + 1} из ${playlistRows.length}: ${playlist.title || playlist.name || 'без названия'}.` });
-        playlists.push(await readPlaylist(uid, playlist));
+        const title = String(playlist.title || playlist.name || 'без названия');
+        post('scan-progress', { phase: 'playlists', message: `Плейлист ${index + 1} из ${playlistRows.length}: ${title}.` });
+        try {
+          playlists.push(await readPlaylist(uid, playlist));
+        } catch (error) {
+          if (!firstPlaylistError) firstPlaylistError = error;
+          playlists.push({
+            id: `yandex:${key}`,
+            title,
+            trackCount: 0,
+            complete: false,
+            error: error instanceof Error ? error.message.slice(0, 300) : 'Не удалось прочитать плейлист.',
+            tracks: [],
+            metadataIncompleteCount: 0,
+          });
+        }
       }
+      const completePlaylists = playlists.filter((playlist) => playlist.complete);
+      if (playlistRows.length > 0 && completePlaylists.length === 0 && firstPlaylistError) {
+        throw firstPlaylistError;
+      }
+      const skippedPlaylistsCount = playlists.length - completePlaylists.length;
       post('scan-progress', { phase: 'albums', message: 'Читаем лайкнутые альбомы Яндекс Музыки…' });
       let albums;
       try {
@@ -819,7 +839,7 @@
         };
       }
       const metadataIncompleteCount = favorites.metadataIncompleteCount
-        + playlists.reduce((total, playlist) => total + playlist.metadataIncompleteCount, 0);
+        + completePlaylists.reduce((total, playlist) => total + playlist.metadataIncompleteCount, 0);
       return {
         schemaVersion: 1,
         service: 'yandex-music',
@@ -833,8 +853,9 @@
           metadataIncompleteCount,
           catalogConfirmed: true,
           playlistCatalogKindsConfirmed: true,
-          playlistItemsConfirmed: playlists.every((playlist) => playlist.complete),
-          playlistItemsTotal: playlists.length,
+          playlistItemsConfirmed: skippedPlaylistsCount === 0,
+          playlistItemsTotal: completePlaylists.length,
+          ...(skippedPlaylistsCount ? { skippedPlaylistsCount } : {}),
           albumsConfirmed: albums.complete,
           albumsCount: albums.count,
           albumsMetadataComplete: albums.metadataComplete,
