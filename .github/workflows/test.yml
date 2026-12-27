@@ -31,6 +31,8 @@ jobs:
           done
       - name: Validate extension manifest
         run: node -e "JSON.parse(require('node:fs').readFileSync('chrome-extension/manifest.json', 'utf8'))"
+      - name: Check public documentation
+        run: node scripts/check-public-docs.mjs
       - name: Check extension app bundle
         run: node scripts/build-extension-app.mjs --check
       - name: Run fixtures
@@ -90,42 +92,3 @@ jobs:
               --target "$GITHUB_SHA" --title "Music Importer $version" \
               --notes-file CHANGELOG.md --prerelease
           fi
-      - name: Safely retire integrated legacy branches
-        # One-time migration: only explicitly inventoried legacy feature branches.
-        if: success()
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('./chrome-extension/manifest.json').version")"
-          [[ "$version" == "0.17.1" ]] || exit 0
-          branches=(
-            codex/document-ci-pass
-            codex/provider-progress-polling
-            feature/apple-favorite-status-extension
-            feature/detailed-provider-progress
-            feature/interactive-importer-mvp
-            feature/live-account-read-validation
-            feature/live-provider-scan-recovery
-            feature/music-service-api-research
-            feature/per-provider-only-progress
-            feature/privacy-documentation
-            feature/provider-scan-failure-diagnostics
-            feature/provider-specific-scan-progress
-            feature/trim-ui-copy
-            feature/zvuk-collection-response-shape
-            feature/zvuk-page2-error-retry-exhaustion
-            feature/zvuk-passive-csp-noise
-          )
-          for branch in "${branches[@]}"; do
-            ref="refs/heads/$branch"
-            line="$(git ls-remote --heads origin "$ref")"
-            if [[ -z "$line" ]]; then continue; fi
-            sha="${line%%$'\t'*}"
-            git fetch --no-tags origin "$ref"
-            if [[ "$(git rev-parse FETCH_HEAD)" != "$sha" ]] || ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
-              echo "Retained $branch: ref moved or not fully integrated."
-              continue
-            fi
-            # The lease rejects changes made after the snapshot/ancestry check.
-            git push --force-with-lease="$ref:$sha" origin ":$ref"
-          done
