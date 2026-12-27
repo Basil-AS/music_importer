@@ -105,6 +105,8 @@
           type: 'music-importer:get-all-libraries',
           refresh: event.data.refresh === true,
           refreshProviders: event.data.refreshProviders,
+          automatic: event.data.automatic === true,
+          recheckAuth: event.data.recheckAuth === true,
         });
         window.postMessage({
           source: marker,

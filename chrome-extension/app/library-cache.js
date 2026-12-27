@@ -52,7 +52,7 @@
   // 'missing' no snapshot; 'stale' too old or unconfirmed (show, but refresh);
   // 'fresh' checked recently; 'check' show cache and probe the provider in the background.
   function evaluate({ cachedSnapshot, lastCheckedAt = null, now = Date.now(), checkIntervalMs = defaultCheckIntervalMs, maxAgeMs = defaultMaxAgeMs } = {}) {
-    if (!cachedSnapshot?.collections?.length) return 'missing';
+    if (!cachedSnapshot?.collections?.length && !(Array.isArray(cachedSnapshot?.tracks) && Array.isArray(cachedSnapshot?.playlists))) return 'missing';
     const fetchedAt = Date.parse(cachedSnapshot.snapshotCachedAt || cachedSnapshot.exportedAt || '');
     if (cachedSnapshot.completeness?.confirmed !== true || !Number.isFinite(fetchedAt)
       || fetchedAt > now || now - fetchedAt > maxAgeMs) return 'stale';

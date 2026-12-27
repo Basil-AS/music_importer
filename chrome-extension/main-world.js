@@ -358,8 +358,8 @@
     throw Object.assign(new Error('Не удалось загрузить следующую страницу каталога Звука.'), { paginationFailed: true });
   }
 
-  async function fetchPlaylistCatalogFallback(url, init) {
-    const postGraphql = async (operationName, query, variables = {}) => {
+  function collectionGraphqlReader(url, init) {
+    return async (operationName, query, variables = {}) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 30000);
       try {
@@ -380,7 +380,10 @@
         clearTimeout(timer);
       }
     };
+  }
 
+  async function fetchPlaylistCatalogFallback(url, init) {
+    const postGraphql = collectionGraphqlReader(url, init);
     const idsData = await postGraphql('getCollectionIds', 'query getCollectionIds { collection { playlists { id } } }');
     const rawIds = idsData?.collection?.playlists;
     if (!Array.isArray(rawIds)) return null;
@@ -409,6 +412,34 @@
       }
     }
     return playlists;
+  }
+
+  // Some collection cursors return DOWNSTREAM_SERVICE_ERROR persistently. Only
+  // accept the alternative release catalog if every independently listed ID hydrates.
+  async function fetchReleaseCatalogFallback(url, init) {
+    const postGraphql = collectionGraphqlReader(url, init);
+    const data = await postGraphql('getCollectionIds', 'query getCollectionIds { collection { releases { id } } }');
+    const rawIds = data?.collection?.releases;
+    if (!Array.isArray(rawIds) || rawIds.some((item) => !String(item?.id || '').trim())) return null;
+    const ids = [...new Set(rawIds.map((item) => String(item.id).trim()))];
+    const byId = new Map();
+    for (let offset = 0; offset < ids.length; offset += 50) {
+      const batch = ids.slice(offset, offset + 50);
+      post('scan-progress', { phase: 'albums', message: `Альбомы Звука: резервное чтение ${offset} из ${ids.length}.` });
+      const result = await postGraphql('getReleases',
+        'query getReleases($ids: [ID!]!) { releases(ids: $ids) { id title artists { id title } } }',
+        { ids: batch });
+      const rows = result?.getReleases || result?.releases;
+      if (!Array.isArray(rows)) return null;
+      for (const raw of rows) {
+        const release = sanitizeRelease(raw);
+        if (!batch.includes(release.id) || !release.title || byId.has(release.id)) return null;
+        byId.set(release.id, release);
+      }
+      if (!batch.every((id) => byId.has(id))) return null;
+    }
+    if (!await postWithAck('collection-count', { uniqueReleaseCount: ids.length })) return null;
+    return ids.map((id) => byId.get(id));
   }
 
   async function continueCollectionScan(url, init, bodyText, firstPage, reported) {
@@ -454,64 +485,85 @@
       for (const section of ['playlists', 'releases']) {
         let sectionPage = initialPage;
         let sectionPagesRead = 1;
-        while (section === 'playlists' ? sectionPage.playlistHasMore : sectionPage.releaseHasMore) {
-          if (!enabled || !location.pathname.startsWith('/collection')) return;
-          const cursor = section === 'playlists' ? sectionPage.playlistCursor : sectionPage.releaseCursor;
-          diagnostic.section = section;
-          diagnostic.pageOrdinal = sectionPagesRead + 1;
-          diagnostic.cursorPresent = Boolean(cursor);
-          diagnostic.cursorRepeated = Boolean(cursor && seenCursors[section].has(cursor));
-          lastCollectionDiagnostic = { ...diagnostic };
-          if (!cursor || seenCursors[section].has(cursor)) {
-            throw Object.assign(new Error('Звук повторил или не вернул cursor каталога.'), { invalidPagination: true });
-          }
-          if (pagesRead >= maxPages) {
-            throw Object.assign(new Error('Превышен предел страниц каталога Звука.'), { invalidPagination: true });
-          }
-          seenCursors[section].add(cursor);
-          let payload;
-          try {
-            payload = await fetchCollectionCursorPage(url, init, requestBody, cursor, section);
-          } catch (cursorError) {
-            if (section === 'playlists' && cursorError?.graphqlError === true) {
-              const fallbackPlaylists = await fetchPlaylistCatalogFallback(url, init);
-              if (Array.isArray(fallbackPlaylists)) {
-                if (!await saveCollectionPage({ playlists: fallbackPlaylists, playlistHasMore: false }, 'playlists')) {
-                  throw Object.assign(new Error('Приложение не подтвердило сохранение каталога плейлистов Звука.'), { paginationFailed: true });
-                }
-                pagesRead += 1;
-                if (!await postWithAck('scan-progress', {
-                  phase: 'playlists', message: `Каталог Звука: загружено плейлистов ${fallbackPlaylists.length} (через getCollectionIds).`,
-                })) throw Object.assign(new Error('Приложение не подтвердило прогресс каталога Звука.'), { paginationFailed: true });
-                break;
-              }
+        try {
+          while (section === 'playlists' ? sectionPage.playlistHasMore : sectionPage.releaseHasMore) {
+            if (!enabled || !location.pathname.startsWith('/collection')) return;
+            const cursor = section === 'playlists' ? sectionPage.playlistCursor : sectionPage.releaseCursor;
+            diagnostic.section = section;
+            diagnostic.pageOrdinal = sectionPagesRead + 1;
+            diagnostic.cursorPresent = Boolean(cursor);
+            diagnostic.cursorRepeated = Boolean(cursor && seenCursors[section].has(cursor));
+            lastCollectionDiagnostic = { ...diagnostic };
+            if (!cursor || seenCursors[section].has(cursor)) {
+              throw Object.assign(new Error('Звук повторил или не вернул cursor каталога.'), { invalidPagination: true });
             }
-            throw cursorError;
+            if (pagesRead >= maxPages) {
+              throw Object.assign(new Error('Превышен предел страниц каталога Звука.'), { invalidPagination: true });
+            }
+            seenCursors[section].add(cursor);
+            let payload;
+            try {
+              payload = await fetchCollectionCursorPage(url, init, requestBody, cursor, section);
+            } catch (cursorError) {
+              if (section === 'playlists' && cursorError?.graphqlError === true) {
+                const fallbackPlaylists = await fetchPlaylistCatalogFallback(url, init);
+                if (Array.isArray(fallbackPlaylists)) {
+                  if (!await saveCollectionPage({ playlists: fallbackPlaylists, playlistHasMore: false }, 'playlists')) {
+                    throw Object.assign(new Error('Приложение не подтвердило сохранение каталога плейлистов Звука.'), { paginationFailed: true });
+                  }
+                  pagesRead += 1;
+                  if (!await postWithAck('scan-progress', {
+                    phase: 'playlists', message: `Каталог Звука: загружено плейлистов ${fallbackPlaylists.length} (через getCollectionIds).`,
+                  })) throw Object.assign(new Error('Приложение не подтвердило прогресс каталога Звука.'), { paginationFailed: true });
+                  break;
+                }
+              }
+              throw cursorError;
+            }
+            const pageOperation = {
+              ...operation,
+              variables: {
+                ...requestBody.variables,
+                after: cursor,
+                withPlaylists: section === 'playlists',
+                withReleases: section === 'releases',
+              },
+            };
+            sectionPage = parseCollectionPage(pageOperation, payload, diagnostic);
+            if (sectionPage.error) throw Object.assign(new Error('Звук вернул неполную пагинацию каталога.'), sectionPage.error);
+            const sectionItems = section === 'playlists' ? sectionPage.playlists : sectionPage.releases;
+            const sectionHasMore = section === 'playlists' ? sectionPage.playlistHasMore : sectionPage.releaseHasMore;
+            if (!Array.isArray(sectionItems) || (sectionHasMore && sectionItems.length === 0)) {
+              throw Object.assign(new Error('Звук вернул пустую страницу с продолжением.'), { invalidPagination: true });
+            }
+            if (!await saveCollectionPage(sectionPage, section)) {
+              throw Object.assign(new Error('Приложение не подтвердило сохранение страницы каталога Звука.'), { paginationFailed: true });
+            }
+            pagesRead += 1;
+            sectionPagesRead += 1;
+            if (!await postWithAck('scan-progress', {
+              phase: 'playlists', message: `Каталог Звука: сохранено страниц ${pagesRead}.`,
+            })) throw Object.assign(new Error('Приложение не подтвердило прогресс каталога Звука.'), { paginationFailed: true });
           }
-          const pageOperation = {
-            ...operation,
-            variables: {
-              ...requestBody.variables,
-              after: cursor,
-              withPlaylists: section === 'playlists',
-              withReleases: section === 'releases',
-            },
-          };
-          sectionPage = parseCollectionPage(pageOperation, payload, diagnostic);
-          if (sectionPage.error) throw Object.assign(new Error('Звук вернул неполную пагинацию каталога.'), sectionPage.error);
-          const sectionItems = section === 'playlists' ? sectionPage.playlists : sectionPage.releases;
-          const sectionHasMore = section === 'playlists' ? sectionPage.playlistHasMore : sectionPage.releaseHasMore;
-          if (!Array.isArray(sectionItems) || (sectionHasMore && sectionItems.length === 0)) {
-            throw Object.assign(new Error('Звук вернул пустую страницу с продолжением.'), { invalidPagination: true });
+        } catch (error) {
+          if (section !== 'releases' || error?.paginationFailed === true || !enabled
+            || !location.pathname.startsWith('/collection')) throw error;
+          const releases = await fetchReleaseCatalogFallback(url, init);
+          if (Array.isArray(releases)) {
+            if (!await saveCollectionPage({ releases, releaseHasMore: false }, 'releases')) {
+              throw Object.assign(new Error('Приложение не подтвердило резервное чтение альбомов Звука.'), { paginationFailed: true });
+            }
+          } else if (!await postWithAck('read-error', {
+            sectionOnly: true, operation: 'getPaginatedCollectionAll', section: 'releases',
+            pageOrdinal: diagnostic.pageOrdinal,
+            httpStatus: Number.isInteger(error?.httpStatus) ? error.httpStatus : null,
+            graphqlError: error?.graphqlError === true,
+            graphqlErrorCode: ['DOWNSTREAM_SERVICE_ERROR', 'INTERNAL_SERVER_ERROR', 'SERVICE_UNAVAILABLE', 'UPSTREAM_SERVICE_ERROR', 'GRAPHQL_ERROR'].includes(error?.graphqlErrorCode) ? error.graphqlErrorCode : null,
+            invalidPagination: error?.invalidPagination === true,
+            invalidShape: error?.invalidShape === true,
+          })) {
+            throw Object.assign(new Error('Приложение не подтвердило статус альбомов Звука.'), { paginationFailed: true });
           }
-          if (!await saveCollectionPage(sectionPage, section)) {
-            throw Object.assign(new Error('Приложение не подтвердило сохранение страницы каталога Звука.'), { paginationFailed: true });
-          }
-          pagesRead += 1;
-          sectionPagesRead += 1;
-          if (!await postWithAck('scan-progress', {
-            phase: 'playlists', message: `Каталог Звука: сохранено страниц ${pagesRead}.`,
-          })) throw Object.assign(new Error('Приложение не подтвердило прогресс каталога Звука.'), { paginationFailed: true });
         }
       }
 

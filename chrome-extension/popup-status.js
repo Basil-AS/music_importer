@@ -6,7 +6,7 @@
   }
 
   function snapshotIsStale(snapshot, fallbackTimestamp) {
-    const timestamp = Date.parse(snapshot?.snapshotCachedAt || fallbackTimestamp || '');
+    const timestamp = Date.parse(snapshot?.snapshotCachedAt || fallbackTimestamp || snapshot?.exportedAt || '');
     const now = Date.now();
     return !Number.isFinite(timestamp) || timestamp > now || now - timestamp >= 6 * 60 * 60 * 1000;
   }
@@ -16,7 +16,8 @@
       const scan = zvukStorage?.scan;
       if (scan?.active) return { state: 'scanning', text: 'Идёт сбор…' };
       if (scan?.phase === 'complete') {
-        return snapshotSummary(zvukStorage, snapshotIsStale(zvukStorage, scan.finishedAt || zvukStorage.updatedAt));
+        const summary = snapshotSummary(zvukStorage, snapshotIsStale(zvukStorage, scan.finishedAt || zvukStorage.updatedAt));
+        return zvukStorage.albumScanError ? { state: 'partial', text: summary.text + ' · альбомы не подтверждены' } : summary;
       }
       const previous = zvukStorage?.previousCompleteSnapshot;
       if (previous?.completeness?.confirmed === true) return snapshotSummary(previous, true);
@@ -26,7 +27,7 @@
         return { state: 'partial', text: `Только лайки: ${zvukStorage.tracks.length}` };
       }
       if (zvukStorage?.error || scan?.error) return { state: 'failed', text: tabOpen ? 'Ошибка сбора' : 'Нет вкладки' };
-      return tabOpen ? { state: 'open', text: 'Вкладка открыта' } : { state: 'closed', text: 'Открыть вкладку' };
+      return tabOpen ? { state: 'open', text: 'Сессия не проверена' } : { state: 'closed', text: 'Открыть вкладку' };
     }
     const scan = providerStorage?.scans?.[providerId];
     const snap = providerStorage?.snapshots?.[providerId];
@@ -42,7 +43,7 @@
       return { state: 'partial', text: `Только лайки: ${partial.tracks.length}` };
     }
     if (scan?.status === 'failed') return { state: 'failed', text: tabOpen ? 'Ошибка сбора' : 'Открыть вкладку' };
-    return tabOpen ? { state: 'open', text: 'Вкладка открыта' } : { state: 'closed', text: 'Открыть вкладку' };
+    return tabOpen ? { state: 'open', text: 'Сессия не проверена' } : { state: 'closed', text: 'Открыть вкладку' };
   }
 
   const api = { summarizeProviderStatus };

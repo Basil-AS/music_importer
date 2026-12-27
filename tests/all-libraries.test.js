@@ -1071,3 +1071,61 @@ test('settings popup can request read-only refresh without receiving private sna
   assert.equal(rejected.ok, false);
   assert.match(rejected.error, /только странице расширения/i);
 });
+
+test('automatic Spotify read starts on a healthy existing bridge without reloading playback', async () => {
+  const worker = bootWorker({}, [{ id: 2, url: 'https://open.spotify.com/collection/tracks' }]);
+  const result = await worker.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['spotify'], automatic: true });
+  assert.equal(result.statuses.spotify.status, 'scanning');
+  assert.equal(worker.reloads.length, 0);
+  assert.ok(worker.messages.some((item) => item.message.type === 'spotify:start-library-scan'));
+});
+
+test('automatic Spotify read does not open a missing tab or reload an outdated bridge', async () => {
+  const absent = bootWorker({});
+  await absent.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['spotify'], automatic: true });
+  assert.equal(absent.createdTabs.length, 0);
+  const worker = bootWorker({}, [{ id: 2, url: 'https://open.spotify.com/' }], { oldBridgeTabIds: [2] });
+  const result = await worker.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['spotify'], automatic: true });
+  assert.equal(result.statuses.spotify.status, 'failed');
+  assert.match(result.statuses.spotify.message, /Перепроверить авторизацию/);
+  assert.equal(worker.reloads.length, 0);
+  const retry = await worker.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['spotify'], recheckAuth: true });
+  assert.equal(retry.statuses.spotify.status, 'scanning');
+  assert.deepEqual(worker.reloads, [2]);
+  assert.ok(worker.messages.some((item) => item.message.type === 'spotify:start-library-scan'));
+});
+
+test('explicit Spotify authorization recheck does not wait for another active provider', async () => {
+  const worker = bootWorker({
+    [PROVIDER_KEY]: { snapshots: {}, scans: { 'yandex-music': { status: 'reading', updatedAt: new Date().toISOString() } } },
+  }, [{ id: 2, url: 'https://open.spotify.com/' }]);
+  const response = await worker.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['spotify'], recheckAuth: true });
+  assert.equal(response.statuses.spotify.status, 'scanning');
+  assert.equal(response.statuses['yandex-music'].status, 'scanning');
+  assert.deepEqual(worker.reloads, [2]);
+});
+
+test('Zvuk isolated album failure retains confirmed favorites and completes independent playlists', async () => {
+  const storage = { [ZVUK_KEY]: makeZvukState() };
+  const worker = bootWorker(storage, [{ id: 1, url: 'https://zvuk.com/favorites' }]);
+  await worker.call({ type: 'music-importer:get-all-libraries', refresh: true, refreshProviders: ['zvuk'] });
+  await worker.pageMessage({ type: 'zvuk:collection-count', uniqueTrackCount: 1, uniquePlaylistCount: 1, uniqueReleaseCount: 2 }, 1);
+  await worker.pageMessage({ type: 'zvuk:favorite-page', tracks: [{ id: 'liked', title: 'Track' }], hasMore: false }, 1);
+  await worker.pageMessage({ type: 'zvuk:favorites-scroll-end' }, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  await worker.pageMessage({ type: 'zvuk:playlist-list-page', playlists: [{ id: 'empty', title: 'Empty', trackCount: 0 }], hasMore: false }, 1);
+  await worker.pageMessage({ type: 'zvuk:release-list-page', releases: [{ id: 'r1', title: 'Release' }], hasMore: true }, 1);
+  await worker.pageMessage({ type: 'zvuk:collection-count', uniqueReleaseCount: 2 }, 1);
+  await worker.pageMessage({ type: 'zvuk:read-error', operation: 'getPaginatedCollectionAll', section: 'releases', sectionOnly: true, graphqlError: true, graphqlErrorCode: 'DOWNSTREAM_SERVICE_ERROR', pageOrdinal: 2 }, 1);
+  assert.equal(storage[ZVUK_KEY].scan.active, true);
+  assert.equal(storage[ZVUK_KEY].expectedCount, 1);
+  await worker.pageMessage({ type: 'zvuk:collection-scroll-end' }, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  const result = await worker.call({ type: 'music-importer:get-all-libraries', refresh: false });
+  assert.equal(result.statuses.zvuk.status, 'ready');
+  assert.equal(result.libraries.zvuk.completeness.confirmed, true);
+  assert.equal(result.libraries.zvuk.completeness.albumsConfirmed, false);
+  assert.equal(result.libraries.zvuk.completeness.albumsError, 'DOWNSTREAM_SERVICE_ERROR');
+  assert.equal(result.libraries.zvuk.playlists.length, 1);
+  assert.equal(result.libraries.zvuk.tracks.length, 1);
+});

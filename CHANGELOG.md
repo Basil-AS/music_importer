@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.2
+
+Experimental prerelease. Live account verification is still required.
+
+- Start Spotify automatically in an existing healthy player tab without forcing a reload.
+- Add an explicit authorization recheck for each provider and in the extension settings; Spotify can reload on this user-requested action.
+- Recover a failed Zvuk album cursor through independently listed release IDs and verified metadata; if recovery fails, keep collecting playlists and mark albums unconfirmed.
+- Preserve independent favorite counts when album-only counts arrive; fix fresh snapshot status for libraries without optional album collections.
+- Show unchecked sessions distinctly from confirmed account libraries.
+
 ## 0.17.1
 
 Experimental prerelease. Live account writes and all provider routes still need independent validation.

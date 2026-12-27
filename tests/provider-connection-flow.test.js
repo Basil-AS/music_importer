@@ -107,10 +107,10 @@ test('a provider opened for login stays queued for refresh when the app regains 
   assert.deepEqual(JSON.parse(JSON.stringify(providersForFocusRefresh(providers, snapshots, { spotify: { status: 'ready' } }))), ['zvuk', 'yandex-music', 'apple-music']);
 });
 
-test('automatic refresh skips Spotify unless the user opened it for a login or explicitly queued it', () => {
+test('automatic refresh includes Spotify without requiring manual login', () => {
   const { providersForAutomaticRefresh } = loadFlow();
   const providers = ['zvuk', 'spotify', 'yandex-music', 'apple-music'];
-  assert.deepEqual(JSON.parse(JSON.stringify(providersForAutomaticRefresh(providers))), ['zvuk', 'yandex-music', 'apple-music']);
+  assert.deepEqual(JSON.parse(JSON.stringify(providersForAutomaticRefresh(providers))), providers);
   assert.deepEqual(JSON.parse(JSON.stringify(providersForAutomaticRefresh(providers, new Set(['spotify'])))), providers);
 });
 
@@ -151,6 +151,7 @@ test('each provider card has its own progress indicator and visible retry contro
     assert.match(card, /class="source-status" role="status" aria-live="polite"/);
     assert.match(card, /<progress class="source-progress"[^>]*hidden><\/progress>/);
     assert.match(card, /class="source-retry"[^>]*hidden>/);
+    assert.match(card, /class="source-auth"[^>]*>Перепроверить авторизацию/);
   }
   assert.match(html, /class="library-scan-toolbar"[\s\S]*?id="extensionImportBtn"/);
   assert.match(app, /status\.message \|\| `Обновляем \$\{sourceLabels\[provider\]\}/);

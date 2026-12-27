@@ -141,6 +141,7 @@ async function readState() {
     albumPagesSeen: 0,
     expectedAlbumCount: null,
     albumListHasMore: null,
+    albumScanError: null,
     favoritesScanFinished: false,
     collectionScrollFinished: false,
     scan: { active: false, phase: 'idle', tabId: null, startedAt: null },
@@ -160,6 +161,7 @@ async function readState() {
 function zvukAlbumsStatus(state) {
   const albums = Array.isArray(state.albums) ? state.albums : [];
   const unique = new Set(albums.map((album) => album.id)).size;
+  if (state.albumScanError) return { confirmed: false, error: state.albumScanError };
   if (state.albumListHasMore !== false) return { confirmed: false, error: 'release_list_incomplete' };
   if (!Number.isInteger(state.expectedAlbumCount)) return { confirmed: false, error: 'release_count_unavailable' };
   if (unique !== albums.length || unique !== state.expectedAlbumCount) return { confirmed: false, error: 'release_count_mismatch' };
@@ -331,6 +333,7 @@ async function startAccountScan(tabId, { forceRefresh = false } = {}) {
   state.albumPagesSeen = 0;
   state.expectedAlbumCount = null;
   state.albumListHasMore = null;
+  state.albumScanError = null;
   state.pagesSeen = 0;
   state.receivedCount = 0;
   state.expectedCount = null;
@@ -539,13 +542,14 @@ function isSkippedProviderTab(tab, skippedProviders) {
   return false;
 }
 
-async function ensureCurrentProviderBridge(tabId) {
+async function ensureCurrentProviderBridge(tabId, { allowReload = true } = {}) {
   await waitForProviderTabReady(tabId);
   let health = null;
   try {
     health = await chrome.tabs.sendMessage(tabId, { type: 'music-importer:bridge-health-check' });
   } catch { /* The tab may still host scripts from an earlier extension version. */ }
   if (health?.ok === true && health.bridgeProtocol === PROVIDER_BRIDGE_PROTOCOL) return;
+  if (!allowReload) throw new Error('bridge_reload_required');
   await reloadTabForReader(tabId);
   const reloadedHealth = await chrome.tabs.sendMessage(tabId, { type: 'music-importer:bridge-health-check' });
   if (reloadedHealth?.ok !== true || reloadedHealth.bridgeProtocol !== PROVIDER_BRIDGE_PROTOCOL) {
@@ -553,19 +557,21 @@ async function ensureCurrentProviderBridge(tabId) {
   }
 }
 
-async function startProviderLibraryScan(tabId, startMessage) {
-  await ensureCurrentProviderBridge(tabId);
+async function startProviderLibraryScan(tabId, startMessage, { allowReload = true, recheckAuth = false } = {}) {
+  if (recheckAuth) await reloadTabForReader(tabId);
+  await ensureCurrentProviderBridge(tabId, { allowReload });
   try {
     await chrome.tabs.sendMessage(tabId, { type: startMessage });
     return;
   } catch {
     // Existing tabs do not receive newly installed/updated content scripts until navigation.
+    if (!allowReload) throw new Error('bridge_reload_required');
     await reloadTabForReader(tabId);
     await chrome.tabs.sendMessage(tabId, { type: startMessage });
   }
 }
 
-async function requestProviderLibrary(provider, refresh) {
+async function requestProviderLibrary(provider, refresh, { automatic = false, recheckAuth = false } = {}) {
   const providers = {
     spotify: { tabPattern: 'https://open.spotify.com/*', origin: 'https://open.spotify.com', startMessage: 'spotify:start-library-scan' },
     'yandex-music': { tabPattern: 'https://music.yandex.ru/*', origin: 'https://music.yandex.ru', startMessage: 'yandex:start-library-scan' },
@@ -611,7 +617,7 @@ async function requestProviderLibrary(provider, refresh) {
       ? state.partialSnapshots[provider] : null;
     lastGoodSnapshot = [state.snapshots[provider], state.previousSnapshots[provider]]
       .find((snapshot) => snapshot?.completeness?.confirmed === true);
-    if (update.result) {
+    if (update.result && !recheckAuth) {
       if (lastGoodSnapshot) return { payload: lastGoodSnapshot, cached: true, stale: true, message: staleMessage };
       return { error: staleMessage, status: 'failed', partialPayload: lastGoodPartial };
     }
@@ -640,9 +646,14 @@ async function requestProviderLibrary(provider, refresh) {
       return { pending: true, progress: state.scans[provider]?.message || `Читаем ${providerName}…`, payload: currentSnapshot, partialPayload: lastGoodPartial, cached: Boolean(currentSnapshot), stale: Boolean(currentSnapshot) };
     }
     try {
-      await startProviderLibraryScan(tab.id, providerConfig.startMessage);
-    } catch {
-      const failureMessage = `Не удалось подключить сборщик к ${providerName}. Проверьте вход и повторите сбор.`;
+      await startProviderLibraryScan(tab.id, providerConfig.startMessage, {
+        allowReload: provider !== 'spotify' || !automatic,
+        recheckAuth: provider === 'spotify' && !automatic && (recheckAuth || /не передал активные заголовки сессии|HTTP 401/i.test(scan?.message || '')),
+      });
+    } catch (error) {
+      const failureMessage = error?.message === 'bridge_reload_required'
+        ? 'Spotify открыт, но расширение ещё не подключено к этой вкладке. Нажмите «Перепроверить авторизацию» для обновления вкладки.'
+        : `Не удалось подключить сборщик к ${providerName}. Перепроверьте авторизацию или повторите сбор.`;
       const failed = await mutateProviderState((current) => {
         if (current.scans[provider]?.status === 'reading') {
           current.scans[provider] = { status: 'failed', message: failureMessage, updatedAt: new Date().toISOString() };
@@ -666,9 +677,9 @@ async function requestProviderLibrary(provider, refresh) {
   }
   const payload = state.snapshots[provider];
   if (payload?.completeness?.confirmed === true) {
-    const cachedAt = payload.snapshotCachedAt || (scan?.status === 'complete' ? scan.updatedAt : null);
+    const cachedAt = payload.snapshotCachedAt || (scan?.status === 'complete' ? scan.updatedAt : null) || payload.exportedAt || null;
     const stale = snapshotIsStale(payload, cachedAt);
-    return { payload, stale, cached: true, cachedAt, message: stale ? 'Снимок старше шести часов; обновите его.' : '' };
+    return { payload: cachedAt && !payload.snapshotCachedAt ? { ...payload, snapshotCachedAt: cachedAt } : payload, stale, cached: true, cachedAt, message: stale ? 'Снимок устарел или дата его получения неизвестна; обновите его.' : '' };
   }
   if (lastGoodSnapshot) return { payload: lastGoodSnapshot, cached: true, stale: true, message: `Сохранён последний полный снимок ${provider}.` };
   return { error: `Сбор ${provider} не запускался. Повторите импорт из расширения.`, partialPayload: lastGoodPartial };
@@ -705,7 +716,7 @@ async function requestZvukLibrary(refresh) {
   if (payload.completeness.confirmed && !refresh) {
     const stale = snapshotIsStale(payload, state.scan?.finishedAt);
     return { payload, stale, cached: true, cachedAt: payload.snapshotCachedAt || state.scan?.finishedAt || null,
-      message: stale ? 'Снимок старше шести часов; обновите его.' : '' };
+      message: stale ? 'Снимок устарел или дата его получения неизвестна; обновите его.' : '' };
   }
   if (state.scan?.active) {
     const lastActivity = Date.parse(state.updatedAt || state.scan.startedAt || '');
@@ -754,11 +765,12 @@ async function requestZvukLibrary(refresh) {
   };
 }
 
-async function requestAllLibraries(refresh, refreshProviders = null) {
+async function requestAllLibraries(refresh, refreshProviders = null, { automatic = false, recheckAuth = false } = {}) {
   const providers = ['zvuk', 'spotify', 'yandex-music', 'apple-music'];
   if (refresh === true) {
     const providersToOpen = Array.isArray(refreshProviders) ? refreshProviders : providers;
-    await openMissingProviderTabs(providersToOpen, { activateFirst: false }).catch(() => {});
+    const missingToOpen = automatic ? providersToOpen.filter((provider) => provider !== 'spotify') : providersToOpen;
+    if (missingToOpen.length) await openMissingProviderTabs(missingToOpen, { activateFirst: false }).catch(() => {});
   }
   const providerNames = {
     zvuk: 'Сбер.Звук', spotify: 'Spotify', 'yandex-music': 'Яндекс.Музыку', 'apple-music': 'Apple Music',
@@ -768,7 +780,7 @@ async function requestAllLibraries(refresh, refreshProviders = null) {
     try {
       const result = provider === 'zvuk'
         ? await requestZvukLibrary(refreshProvider)
-        : await requestProviderLibrary(provider, refreshProvider);
+        : await requestProviderLibrary(provider, refreshProvider, { automatic, recheckAuth });
       return [provider, result || { error: 'Сервис не вернул состояние.' }];
     } catch {
       return [provider, {
@@ -1175,7 +1187,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       try {
-        await requestAllLibraries(true);
+        await requestAllLibraries(true, null, { recheckAuth: message.recheckAuth === true });
         sendResponse({ ok: true });
       } catch {
         sendResponse({ ok: false, error: 'Не удалось запустить обновление библиотек.' });
@@ -1194,7 +1206,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ error: 'Некорректный список сервисов для обновления.' });
         return;
       }
-      sendResponse(await requestAllLibraries(message.refresh === true, message.refreshProviders ?? null));
+      sendResponse(await requestAllLibraries(message.refresh === true, message.refreshProviders ?? null, { automatic: message.automatic === true, recheckAuth: message.recheckAuth === true }));
       return;
     }
 
@@ -1352,6 +1364,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       state.albumPagesSeen = 0;
       state.expectedAlbumCount = null;
       state.albumListHasMore = null;
+      state.albumScanError = null;
       state.playlistPagesSeen = 0;
       state.expectedPlaylistCount = null;
       state.playlistListHasMore = null;
@@ -1426,7 +1439,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message?.type === 'zvuk:collection-count') {
-      state.expectedCount = Number.isInteger(message.uniqueTrackCount) ? message.uniqueTrackCount : null;
+      state.expectedCount = Number.isInteger(message.uniqueTrackCount) ? message.uniqueTrackCount : state.expectedCount;
       state.expectedPlaylistCount = Number.isInteger(message.uniquePlaylistCount) ? message.uniquePlaylistCount : state.expectedPlaylistCount;
       state.expectedAlbumCount = Number.isInteger(message.uniqueReleaseCount) ? message.uniqueReleaseCount : state.expectedAlbumCount;
       state.updatedAt = new Date().toISOString();
@@ -1624,6 +1637,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               : message.paginationFailed === true
                 ? `Не удалось получить следующую страницу каталога Сбер.Звука (${operation}${pageContext}). Проверьте соединение и повторите сбор.`
             : `Сбер.Звук вернул неподдерживаемый ответ при запросе ${operation}${pageContext}. Возможно, изменился API.`;
+      if (message.sectionOnly === true && message.section === 'releases' && kind === 'collection'
+        && state.scan?.active && state.scan.tabId === sender.tab?.id && state.scan.phase === 'playlists') {
+        state.albumScanError = graphqlErrorCode || (status ? `HTTP ${status}` : 'release_list_incomplete');
+        state.albumListHasMore = true;
+        state.error = null;
+        state.updatedAt = new Date().toISOString();
+        await writeState(state);
+        sendResponse({ ok: true });
+        return;
+      }
       const current = state.playlists.find((playlist) => playlist.id === state.automation?.currentPlaylistId);
       const atAutomationPlaylist = state.automation?.active && state.automation.tabId === sender.tab?.id;
       if (state.scan?.active && state.scan.tabId === sender.tab?.id && state.scan.phase !== 'playlists_items') {

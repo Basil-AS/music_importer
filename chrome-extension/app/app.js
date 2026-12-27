@@ -427,14 +427,14 @@
       for (const [provider, status] of Object.entries(state.libraryStatuses)) {
         const snapshot = state.librarySnapshots[provider];
         if (!snapshot) continue;
-        const cachedAt = snapshot.snapshotCachedAt || snapshot.exportedAt || '';
+        const cachedAt = status.snapshotCachedAt || snapshot.snapshotCachedAt || snapshot.exportedAt || '';
         const age = window.MusicLibraryCache?.formatAge(cachedAt) || '';
-        const freshness = window.MusicLibraryCache?.evaluate({ cachedSnapshot: snapshot, lastCheckedAt: cachedAt }) || 'stale';
+        const freshness = window.MusicLibraryCache?.evaluate({ cachedSnapshot: { ...snapshot, snapshotCachedAt: cachedAt }, lastCheckedAt: cachedAt }) || 'stale';
         state.libraryStatuses[provider] = {
           ...status,
-          cacheAge: age,
+          cacheAge: status.status === 'stale' && /снимок (?:старше|устарел)/i.test(status.message || '') && freshness === 'fresh' ? '' : age,
           ...(status.status === 'ready' && freshness !== 'fresh'
-            ? { status: 'stale', message: 'Сохранённый снимок старше шести часов; обновите библиотеку.' }
+            ? { status: 'stale', message: 'Снимок устарел или дата его получения неизвестна; обновите библиотеку.' }
             : {}),
         };
       }
@@ -457,7 +457,10 @@
       const collections = card.querySelector('.source-collections');
       const button = card.querySelector('.connect');
       const retryButton = card.querySelector('.source-retry');
+      const authButton = card.querySelector('.source-auth');
       const scanning = status?.status === 'scanning';
+      authButton.disabled = !state.extensionAvailable || scanning || state.openingProviderTabs.has(provider) || state.transferInProgress || state.searching;
+      authButton.title = provider === 'spotify' ? 'Проверить сессию Spotify; вкладка будет обновлена и воспроизведение может прерваться.' : 'Проверить текущую сессию и обновить библиотеку.';
       label.classList.remove('partial', 'connected', 'failed', 'stale');
       card.toggleAttribute('aria-busy', scanning);
       progress.hidden = !scanning;
@@ -491,13 +494,16 @@
         const albumInfo = window.MusicAlbumMatcher.extractSourceAlbums(snapshot);
         const collectionParts = [`Лайки: ${snapshot.tracks?.length || 0}`];
         if (albumInfo?.confirmed) collectionParts.push(`Альбомы: ${albumInfo.rows.length}`);
-        else if (albumInfo) collectionParts.push('Альбомы: не подтверждены');
+        else if (albumInfo || snapshot.completeness?.albumsConfirmed === false) collectionParts.push('Альбомы: не подтверждены');
         const skippedPlaylists = Number(snapshot.completeness?.skippedPlaylistsCount) || 0;
         collectionParts.push(`Плейлисты: ${snapshot.playlists?.length || 0}${skippedPlaylists ? ` (пропущено: ${skippedPlaylists})` : ''}`);
         collections.textContent = collectionParts.join(' · ');
         collections.title = skippedPlaylists && Array.isArray(snapshot.skippedPlaylists)
           ? `Пропущены с ошибкой: ${snapshot.skippedPlaylists.map((item) => item.title).filter(Boolean).slice(0, 10).join(', ')}`
           : '';
+        if (snapshot.completeness?.albumsConfirmed === false && snapshot.completeness?.albumsError) {
+          collections.title += (collections.title ? ' · ' : '') + 'Альбомы: ' + snapshot.completeness.albumsError;
+        }
         collections.hidden = false;
         if (scanning) {
           label.textContent = status.message || `Обновляем ${sourceLabels[provider]}…`;
@@ -1778,6 +1784,27 @@
     void scanOpenAccounts(false, [provider]);
   }));
 
+  $$('.source .source-auth').forEach((button) => button.addEventListener('click', async () => {
+    const provider = button.closest('.source')?.dataset.provider;
+    if (!provider || button.disabled || state.searching || state.transferInProgress || state.tracks.some((track) => track.searching)) return;
+    if (!accountScanInProgress) {
+      void scanOpenAccounts(false, [provider], true);
+      return;
+    }
+    // Other services may be reading large libraries. Do not make this independent
+    // authentication recheck wait for their completion.
+    button.disabled = true;
+    try {
+      const result = await requestAllLibraries(true, [provider], false, true);
+      if (result.error) throw new Error(result.error);
+      applyLibraryResponse(result);
+      renderSourceAvailability(result.statuses || {});
+    } catch (error) {
+      toast(error.message || 'Не удалось перепроверить авторизацию.');
+      renderSourceAvailability();
+    }
+  }));
+
   $('#loadBtn').addEventListener('click', () => loadTracks(demoTracks, 'Демо-данные', { provider: 'file' }));
   async function importUploadedFile(file) {
     if (!file) return;
@@ -1840,18 +1867,18 @@
     });
   }
 
-  function requestAllLibraries(refresh = false, refreshProviders = null) {
+  function requestAllLibraries(refresh = false, refreshProviders = null, automatic = false, recheckAuth = false) {
     if (!window.crypto?.randomUUID) return Promise.reject(new Error('Этот браузер не поддерживает запрос к локальному расширению.'));
     const requestId = window.crypto.randomUUID();
     if (extensionApp) {
-      return chrome.runtime.sendMessage({ type: 'music-importer:get-all-libraries', requestId, refresh, refreshProviders })
+      return chrome.runtime.sendMessage({ type: 'music-importer:get-all-libraries', requestId, refresh, refreshProviders, automatic, recheckAuth })
         .catch(() => ({ error: 'Не удалось связаться с расширением. Перезапустите Music Importer из панели Chrome.' }));
     }
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.removeEventListener('message', onMessage);
         reject(new Error('Расширение не ответило. Обновите его и локальную страницу.'));
-      }, 20000);
+      }, refresh ? 90000 : 20000);
       const onMessage = (event) => {
         if (event.source !== window || event.origin !== location.origin
           || event.data?.source !== 'music-importer-local-app'
@@ -1862,7 +1889,7 @@
         resolve(event.data);
       };
       window.addEventListener('message', onMessage);
-      window.postMessage({ source: 'music-importer-local-app', type: 'get-all-libraries', requestId, refresh, refreshProviders }, location.origin);
+      window.postMessage({ source: 'music-importer-local-app', type: 'get-all-libraries', requestId, refresh, refreshProviders, automatic, recheckAuth }, location.origin);
     });
   }
 
@@ -1944,7 +1971,7 @@
     }
   }
 
-  async function scanOpenAccounts(automatic = false, refreshProviders = null) {
+  async function scanOpenAccounts(automatic = false, refreshProviders = null, recheckAuth = false) {
     const button = $('#extensionImportBtn');
     if (!state.extensionAvailable) {
       checkLocalExtension();
@@ -1973,15 +2000,15 @@
           const status = state.libraryStatuses[provider];
           if (status?.status === 'scanning') return false;
           if (!snapshot || ['failed', 'unavailable', 'stale'].includes(status?.status)) return true;
-          return window.MusicLibraryCache.evaluate({ cachedSnapshot: snapshot, lastCheckedAt: snapshot.snapshotCachedAt || snapshot.exportedAt }) !== 'fresh';
+          return window.MusicLibraryCache.evaluate({ cachedSnapshot: snapshot, lastCheckedAt: status?.snapshotCachedAt || snapshot.snapshotCachedAt || snapshot.exportedAt }) !== 'fresh';
         });
         const automaticProviders = window.MusicProviderConnectionFlow.providersForAutomaticRefresh(providersToRefresh, state.pendingLoginProviders);
         if (automaticProviders.length) {
           providersBeingRefreshed = automaticProviders;
-          response = await requestAllLibraries(true, providersBeingRefreshed);
+          response = await requestAllLibraries(true, providersBeingRefreshed, automatic, recheckAuth);
         }
       } else {
-        response = await requestAllLibraries(true, providersBeingRefreshed);
+        response = await requestAllLibraries(true, providersBeingRefreshed, automatic, recheckAuth);
       }
       while ((response.pending || window.MusicProviderConnectionFlow.hasActiveScans(response.statuses)) && Date.now() < deadline) {
         applyLibraryResponse(response);

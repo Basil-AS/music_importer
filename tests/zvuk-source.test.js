@@ -594,3 +594,43 @@ test('Zvuk source reader keeps its deadline active while reading cursor response
   const stalled = page.messages.find((message) => message.type === 'favorites-scroll-stall');
   assert.match(stalled.reason, /не загрузилась за 45 секунд/);
 });
+
+for (const hydrate of [true, false]) {
+  test(`Zvuk release cursor failure ${hydrate ? 'hydrates the full independent album ID list' : 'preserves playlists without confirming incomplete albums'}`, async () => {
+    let cursorAttempts = 0;
+    const page = makePage('/collection', ({ payload }) => {
+      if (payload.operationName === 'getCollectionIds') {
+        return { data: { collection: { releases: [{ id: 'r1' }, { id: 'r2' }] } } };
+      }
+      if (payload.operationName === 'getReleases') {
+        return { data: { releases: [{ id: 'r1', title: 'First' }, ...(hydrate ? [{ id: 'r2', title: 'Second' }] : [])] } };
+      }
+      if (payload.variables?.after) {
+        cursorAttempts += 1;
+        return { errors: [{ message: 'private detail', extensions: { code: 'DOWNSTREAM_SERVICE_ERROR' } }] };
+      }
+      return { data: { paginatedCollectionAll: {
+        playlists: { items: [{ id: 'p1', title: 'Playlist', trackCount: 0 }], page: { hasNextPage: false } },
+        releases: { items: [{ id: 'r1', title: 'First' }], page: { hasNextPage: true, endCursor: 'release-next' } },
+      } } };
+    }, 0.001);
+    await page.request('getPaginatedCollectionAll', { first: 100, after: null, withPlaylists: true, withReleases: true });
+    const ended = await page.waitForMessage('collection-scroll-end');
+    assert.ok(ended);
+    assert.equal(cursorAttempts, 3);
+    const error = page.messages.find((message) => message.type === 'read-error');
+    const terminal = page.messages.filter((message) => message.type === 'release-list-page').at(-1);
+    if (hydrate) {
+      assert.equal(error, undefined);
+      assert.equal(terminal.hasMore, false);
+      assert.deepEqual(Array.from(terminal.releases, (release) => release.id), ['r1', 'r2']);
+      assert.ok(page.messages.some((message) => message.type === 'collection-count' && message.uniqueReleaseCount === 2));
+    } else {
+      assert.equal(terminal.hasMore, true);
+      assert.equal(error.sectionOnly, true);
+      assert.equal(error.section, 'releases');
+      assert.equal(error.graphqlErrorCode, 'DOWNSTREAM_SERVICE_ERROR');
+    }
+    assert.ok(!JSON.stringify(page.messages).includes('private detail'));
+  });
+}

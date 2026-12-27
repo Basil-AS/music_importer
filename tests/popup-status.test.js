@@ -31,7 +31,8 @@ test('zero confirmed likes are a valid partial snapshot, unconfirmed counts are 
 test('popup uses the least-privilege refresh message and checks the result', () => {
   const js = fs.readFileSync(require.resolve('../chrome-extension/popup.js'), 'utf8');
   const html = fs.readFileSync(require.resolve('../chrome-extension/popup.html'), 'utf8');
-  assert.match(js, /sendMessage\(\{ type: 'music-importer:refresh-all-from-popup' \}\)/);
+  assert.match(js, /sendMessage\(\{ type: 'music-importer:refresh-all-from-popup', recheckAuth \}\)/);
   assert.match(js, /response\?\.ok !== true/);
+  assert.match(html, /id="recheckAuthBtn"/);
   assert.match(html, /popup-status\.js[^>]*><\/script>\s*<script src="popup\.js"/);
 });

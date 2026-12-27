@@ -265,7 +265,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .source-status.failed { color:var(--red) }
 .source-status.stale { color:var(--amber) }
 
-.connect, .source-retry {
+.connect, .source-retry, .source-auth {
   width:100%;
   margin-top:10px;
   border:1px solid #ffffff21;
@@ -276,12 +276,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   font-size:12px
 }
 
-.connect:hover, .source-retry:hover {
+.connect:hover, .source-retry:hover, .source-auth:hover {
   border-color:#ffffff55;
   background:#ffffff08
 }
 
-.connect:disabled, .source-retry:disabled {
+.connect:disabled, .source-retry:disabled, .source-auth:disabled {
   color:var(--muted);
   opacity:.82;
   cursor:default
@@ -935,7 +935,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     padding:8px 10px
   }
 
-  .source-retry {
+  .source-retry, .source-auth {
     font-size:12px;
     padding:8px 10px
   }
@@ -1463,7 +1463,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   transition:border-color .15s ease,background .15s ease,color .15s ease
 }
 
-.source .source-retry {
+.source .source-retry, .source .source-auth {
   margin-top:6px;
   min-height:34px;
   transition:border-color .15s ease,background .15s ease

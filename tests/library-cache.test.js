@@ -100,3 +100,9 @@ test('formatAge renders compact Russian labels', () => {
   assert.equal(cache.formatAge(new Date(now).toISOString(), now), 'только что');
   assert.equal(cache.formatAge(new Date(now + hour).toISOString(), now), 'нет данных');
 });
+
+test('a confirmed provider library without optional album collections is fresh', () => {
+  const cache = load();
+  const normalized = snapshot({ collections: [], tracks: [], playlists: [] });
+  assert.equal(cache.evaluate({ cachedSnapshot: normalized, now }), 'fresh');
+});

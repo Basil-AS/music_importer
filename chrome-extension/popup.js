@@ -180,21 +180,27 @@ $('#openAppBtn').addEventListener('click', async () => {
   else await chrome.tabs.create({ url: extensionAppUrl });
 });
 
-$('#refreshAllBtn')?.addEventListener('click', async () => {
-  const button = $('#refreshAllBtn');
-  button.disabled = true;
-  button.textContent = 'Запускаем обновление…';
-  try {
-    const response = await chrome.runtime.sendMessage({ type: 'music-importer:refresh-all-from-popup' });
-    if (response?.ok !== true) throw new Error(response?.error || 'Обновление не запущено');
-    await render();
-  } catch {
-    $('#appConnectionHelp').textContent = 'Не удалось запустить обновление. Откройте Music Importer.';
-  } finally {
-    button.disabled = false;
-    button.textContent = 'Обновить все библиотеки';
-  }
-});
+for (const id of ['refreshAllBtn', 'recheckAuthBtn']) {
+  $(`#${id}`)?.addEventListener('click', async () => {
+    const button = $(`#${id}`);
+    const recheckAuth = id === 'recheckAuthBtn';
+    const originalLabel = button.textContent;
+    $('#refreshAllBtn').disabled = true;
+    $('#recheckAuthBtn').disabled = true;
+    button.textContent = recheckAuth ? 'Проверяем сессии…' : 'Запускаем обновление…';
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'music-importer:refresh-all-from-popup', recheckAuth });
+      if (response?.ok !== true) throw new Error(response?.error || 'Обновление не запущено');
+      await render();
+    } catch {
+      $('#appConnectionHelp').textContent = 'Не удалось запустить обновление. Откройте Music Importer.';
+    } finally {
+      $('#refreshAllBtn').disabled = false;
+      $('#recheckAuthBtn').disabled = false;
+      button.textContent = originalLabel;
+    }
+  });
+}
 
 $('#startBtn').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

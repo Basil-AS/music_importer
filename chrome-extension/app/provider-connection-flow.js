@@ -6,10 +6,8 @@
       || ['unavailable', 'stale'].includes(statuses?.[provider]?.status));
   };
 
-  const providersForAutomaticRefresh = (providers, queuedProviders = []) => {
-    const queued = new Set(queuedProviders);
-    return [...new Set(providers)].filter((provider) => provider !== 'spotify' || queued.has(provider));
-  };
+  // Spotify is scanned in an existing tab without an automatic forced reload.
+  const providersForAutomaticRefresh = (providers) => [...new Set(providers)];
 
   const hasActiveScans = (statuses = {}) => Object.values(statuses || {}).some((status) => status?.status === 'scanning');
 
@@ -24,6 +22,9 @@
       title: status?.status === 'stale' || status?.status === 'unavailable' ? status.message || 'Аккаунт сейчас не обновлён.' : '',
     };
     if (!extensionAvailable) return { action: 'none', disabled: true, label: 'Нет соединения', title: 'Сначала запустите Music Importer в Chrome.' };
+    if (providerName === 'Spotify' && ((status?.status === 'unavailable' && /сбор .*не запускался/i.test(String(status.message || ''))) || /расширение ещё не подключено/i.test(String(status?.message || '')))) {
+      return { action: 'retry', disabled: false, label: 'Проверить Spotify', title: 'Проверим текущую сессию Spotify.' };
+    }
     if (status?.status === 'failed') {
       if (/войд|авторизац|сесси|http\s*(401|403)|\b(401|403)\b/i.test(String(status.message || ''))) {
         return { action: 'login', disabled: false, label: 'Войти / открыть', title: status.message || `Проверьте вход в ${providerName || 'музыкальный сервис'}.` };
