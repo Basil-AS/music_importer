@@ -8,7 +8,7 @@ const LIBRARY_AUTO_REFRESH_AFTER_MS = 6 * 60 * 60 * 1000;
 let providerStateMutationQueue = Promise.resolve();
 let zvukStateMutationQueue = Promise.resolve();
 const SERIALIZED_STATE_MESSAGE_TYPES = new Set([
-  'music-importer:get-all-libraries', 'music-importer:get-library', 'music-importer:clear-library-snapshots',
+  'music-importer:get-all-libraries', 'music-importer:refresh-all-from-popup', 'music-importer:get-library', 'music-importer:clear-library-snapshots',
   'zvuk:state', 'zvuk:start-library', 'zvuk:start', 'zvuk:stop', 'zvuk:clear', 'zvuk:run-playlists',
   'zvuk:favorite-page', 'zvuk:favorites-scroll-end', 'zvuk:favorites-scroll-stall', 'zvuk:collection-count',
   'zvuk:scan-progress', 'zvuk:playlist-list-page', 'zvuk:playlist-metadata', 'zvuk:playlist-track-page',
@@ -26,6 +26,7 @@ const APP_ORIGINS = new Set([
   'https://basil-as.github.io',
 ]);
 const extensionAppUrl = chrome.runtime.getURL?.('app/index.html') || '';
+const extensionPopupUrl = chrome.runtime.getURL?.('popup.html') || '';
 const extensionAppPorts = new Set();
 const pendingProgressAcks = new Map();
 let providerBridgeRepairTask = null;
@@ -1164,6 +1165,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       sendResponse({ payload });
+      return;
+    }
+
+    // The settings popup may request a read-only refresh, not snapshots or write commands.
+    if (message?.type === 'music-importer:refresh-all-from-popup') {
+      if (!extensionPopupUrl || sender.id !== chrome.runtime.id || sender.url !== extensionPopupUrl) {
+        sendResponse({ ok: false, error: 'Команда доступна только странице расширения.' });
+        return;
+      }
+      try {
+        await requestAllLibraries(true);
+        sendResponse({ ok: true });
+      } catch {
+        sendResponse({ ok: false, error: 'Не удалось запустить обновление библиотек.' });
+      }
       return;
     }
 

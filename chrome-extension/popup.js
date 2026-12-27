@@ -32,32 +32,6 @@ function localPermissionOrigin(url) {
   return null;
 }
 
-function summarizeProviderStatus(providerId, tabOpen, providerStorage, zvukStorage) {
-  if (providerId === 'zvuk') {
-    const scan = zvukStorage?.scan;
-    if (scan?.active) return { state: 'scanning', text: 'Идёт сбор…' };
-    if (scan?.phase === 'complete') {
-      return { state: 'ready', text: `${zvukStorage.tracks?.length || 0} лайков · ${zvukStorage.playlists?.length || 0} пл.` };
-    }
-    if (zvukStorage?.favoritesScanFinished && zvukStorage?.hasMore === false && zvukStorage?.tracks?.length) {
-      return { state: 'partial', text: `Только лайки: ${zvukStorage.tracks.length}` };
-    }
-    if (zvukStorage?.error) return { state: 'failed', text: tabOpen ? 'Ошибка сбора' : 'Нет вкладки' };
-    return tabOpen ? { state: 'open', text: 'Вкладка открыта' } : { state: 'closed', text: 'Открыть вкладку' };
-  }
-  const scan = providerStorage?.scans?.[providerId];
-  const snap = providerStorage?.snapshots?.[providerId];
-  const partial = providerStorage?.partialSnapshots?.[providerId];
-  if (scan?.status === 'reading') return { state: 'scanning', text: 'Идёт сбор…' };
-  if (snap?.completeness?.confirmed) {
-    return { state: 'ready', text: `${snap.tracks?.length || 0} лайков · ${snap.playlists?.length || 0} пл.` };
-  }
-  if (partial?.tracks?.length) {
-    return { state: 'partial', text: `Только лайки: ${partial.tracks.length}` };
-  }
-  if (scan?.status === 'failed') return { state: 'failed', text: tabOpen ? 'Ошибка сбора' : 'Открыть вкладку' };
-  return tabOpen ? { state: 'open', text: 'Вкладка открыта' } : { state: 'closed', text: 'Открыть вкладку' };
-}
 
 async function renderConnections() {
   const [tabs, stored] = await Promise.all([
@@ -69,7 +43,7 @@ async function renderConnections() {
       try { return new URL(candidate.url || '').origin === provider.origin; } catch { return false; }
     });
     const card = document.querySelector(`[data-provider="${provider.id}"]`);
-    const summary = summarizeProviderStatus(provider.id, Boolean(tab), stored?.providerLibraryBridge, stored?.zvukFavoriteCapture);
+    const summary = MusicPopupStatus.summarizeProviderStatus(provider.id, Boolean(tab), stored?.providerLibraryBridge, stored?.zvukFavoriteCapture);
     card.dataset.state = summary.state;
     $(provider.statusId).textContent = summary.text;
   }
@@ -211,7 +185,8 @@ $('#refreshAllBtn')?.addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Запускаем обновление…';
   try {
-    await chrome.runtime.sendMessage({ type: 'music-importer:get-all-libraries', refresh: true });
+    const response = await chrome.runtime.sendMessage({ type: 'music-importer:refresh-all-from-popup' });
+    if (response?.ok !== true) throw new Error(response?.error || 'Обновление не запущено');
     await render();
   } catch {
     $('#appConnectionHelp').textContent = 'Не удалось запустить обновление. Откройте Music Importer.';

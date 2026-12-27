@@ -116,7 +116,6 @@
 | `GET` | `/playlists/{playlist_id}/followers/contains` | Check if Current User Follows Playlist (`check-if-user-follows-playlist`) | OAuth; scope list пустой | deprecated |
 | `GET` | `/users/{user_id}` | Get User's Profile (`get-users-profile`) | OAuth; scope list пустой | deprecated |
 
-## Ограничения практической проверки
 
 - В авторизованном Chrome Account Overview показывает план Premium Family, но также сообщение `Payment failed` и предупреждение о скорой потере доступа. Это не доказывает, что подписка удовлетворяет требованию активного Premium у владельца приложения.
 - Spotify Developer Dashboard показал Developer Terms v10 (15.05.2025) и обязательный флажок принятия. Пользователь дал разрешение принять условия и создать минимальное приложение при Premium; стандартное взаимодействие с флажком не изменило его состояние и кнопка осталась выключена. Условия не приняты, приложение и OAuth client не созданы.

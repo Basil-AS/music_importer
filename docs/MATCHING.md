@@ -51,7 +51,7 @@ Spotify account search — отдельный запрос на каждый у�
 
 ## Пакетное сохранение результатов поиска
 
-По мере завершения поиска результаты накапливаются и сохраняются в локальный IndexedDB кэшем пакетами до 100 треков на транзакцию. Остаток сбрасывается после завершения, отмены или ошибки очереди. Это сокращает число транзакций примерно до одной на 100 результатов; ручные решения и checkpoints записи остаются отдельными durable-записями. Unit fixture проверяет 10 025 результатов и неполный хвост, но не измеряет скорость IndexedDB в пользовательском Chrome.
+См. [универсальную процедуру проверок](LIVE_VALIDATION.md).
 
 ## JSON-план
 
@@ -59,20 +59,20 @@ Spotify account search — отдельный запрос на каждый у�
 
 ---
 
-## Дополнение: исследовательский срез API от 27.10.2026
+## Дополнение: публичные API-контракты
 
-Срез источников: 27.10.2026. Цель — выбрать запись Apple Music того же трека, а не просто первое совпадение по названию. Источник предоставляет metadata и service-specific IDs, а не переносимый аудиофайл.
+Цель — выбирать точное совпадение записи, а не первый результат поиска.
 
 ## Доступные данные по лайкам
 
 | Источник / путь | Что содержит ссылка на лайк | Где получить metadata | ISRC по проверенному контракту | Уровень доказательности |
 |---|---|---|---|---|
-| Spotify Official Web API: `GET /v1/me/tracks` | `added_at` + Spotify Track object; сохранять порядок/время и URI отдельно | Track object в ответе | `external_ids.isrc` документирован; поле удаления из февральского изменения было отменено в марте 2026 | Official docs; этот authenticated OAuth flow в проекте пока не запускался |
-| Spotify Web Player private GraphQL: `fetchPlaylistContents` | `addedAt` + item/track object; страницы `limit`/`offset` | Встроенный объект трека | Стабильного публичного обещания нет; проверять конкретный selection/ответ. Не требовать от приватного пути поля ISRC | Live read + clean terminal replay и полный offset sweep ранее дали 200; private route может поменяться |
-| Яндекс Музыка: `GET /users/{uid}/likes/tracks` | `TrackShort {id, album_id, timestamp}`; составной `track_id` клиента — `id:album_id`, если album ID задан | `POST /tracks` с form-urlencoded `track-ids` | Полная модель `Track` community-клиента имеет optional `isrc`, но 5/5 свежих публичных `POST /tracks` карточек пришли без этого поля | Likes endpoint ранее проверен с пользовательской сессией; schema статическая, текущий no-auth catalog sample — clean terminal `200`, пять результатов |
-| Звук: cursor GraphQL `getPaginatedCollection` | Track object, `page.endCursor`; короткий community `userTracks` отдаёт `id` + `lastModified` | `getTracks(ids)` / `getFullTrack` GraphQL | В просмотренных `getPaginatedCollection`/`getTracks` query documents ISRC не запрашивается. Это не доказывает, что поле отсутствует в схеме сервера | Chrome + terminal read-only routes проверены; поля сверены со сторонними GraphQL documents |
-| Apple Music Catalog | Catalog song ID, `name`, `artistName`, `albumName`, `durationInMillis`, `releaseDate`, `inFavorites` (когда доступно) | `GET /v1/catalog/{storefront}/songs?filter[isrc]=...` либо текстовый `/search` | Catalog Songs attributes документируют `isrc`; endpoint принимает до 25 ISRC за запрос, один ISRC может вернуть несколько песен | Official docs; live REST с нашим developer token не запускался |
-| iTunes Search API (no-auth fallback) | `trackId`, название/артист/альбом/длительность в проверенном ответе | `GET https://itunes.apple.com/search?term=...&media=music&entity=song` | ISRC отсутствовал в исследованном sample; `trackId` нельзя без проверки считать Apple Music Catalog ID | Clean terminal read-only `200`; отдельный образец не является гарантией всех результатов |
+| Spotify Official Web API: `GET /v1/me/tracks` | `added_at` + Spotify Track object; сохранять порядок/время и URI отдельно | Track object в ответе | `external_ids.isrc` документирован; поле удаления из февральского изменения было отменено в марте 2026 | Официальная документация |
+| Spotify Web Player private GraphQL: `fetchPlaylistContents` | `addedAt` + item/track object; страницы `limit`/`offset` | Встроенный объект трека | Стабильного публичного обещания нет; проверять конкретный selection/ответ. Не требовать от приватного пути поля ISRC | Экспериментальный контракт; требуется независимая проверка |
+| Яндекс Музыка: `GET /users/{uid}/likes/tracks` | `TrackShort {id, album_id, timestamp}`; составной `track_id` клиента — `id:album_id`, если album ID задан | `POST /tracks` с form-urlencoded `track-ids` | Полная модель `Track` community-клиента имеет optional `isrc`, но 5/5 свежих публичных `POST /tracks` карточек пришли без этого поля | Экспериментальный контракт; требуется независимая проверка |
+| Звук: cursor GraphQL `getPaginatedCollection` | Track object, `page.endCursor`; короткий community `userTracks` отдаёт `id` + `lastModified` | `getTracks(ids)` / `getFullTrack` GraphQL | В просмотренных `getPaginatedCollection`/`getTracks` query documents ISRC не запрашивается. Это не доказывает, что поле отсутствует в схеме сервера | Экспериментальный контракт; требуется независимая проверка |
+| Apple Music Catalog | Catalog song ID, `name`, `artistName`, `albumName`, `durationInMillis`, `releaseDate`, `inFavorites` (когда доступно) | `GET /v1/catalog/{storefront}/songs?filter[isrc]=...` либо текстовый `/search` | Catalog Songs attributes документируют `isrc`; endpoint принимает до 25 ISRC за запрос, один ISRC может вернуть несколько песен | Официальная документация; проверять актуальность |
+| iTunes Search API (no-auth fallback) | `trackId`, название/артист/альбом/длительность в проверенном ответе | `GET https://itunes.apple.com/search?term=...&media=music&entity=song` | ISRC отсутствовал в исследованном sample; `trackId` нельзя без проверки считать Apple Music Catalog ID | Официальная документация; проверять актуальность |
 
 ## Практический алгоритм
 

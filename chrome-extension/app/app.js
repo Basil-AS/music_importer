@@ -1782,6 +1782,7 @@
   async function importUploadedFile(file) {
     if (!file) return;
     try {
+      if (!/\.(?:csv|json)$/i.test(file.name)) throw new Error('Выберите файл CSV или JSON');
       const text = (await file.text()).replace(/^\uFEFF/, '');
       let label = file.name;
       let tracks;
@@ -1790,19 +1791,21 @@
       if (file.name.toLowerCase().endsWith('.json')) {
         payload = JSON.parse(text);
         tracks = normalizeJSON(payload);
-        if (payload?.service && sourceLabels[payload.service]) label = `${sourceLabels[payload.service]} · ${payload.collection?.name || 'избранное'}`;
+        if (payload?.service && Object.hasOwn(sourceLabels, payload.service)) label = `${sourceLabels[payload.service]} · ${payload.collection?.name || 'избранное'}`;
       } else {
         tracks = parseCSV(text);
       }
-      if (!tracks.length && !payload?.playlists?.length) throw new Error('В файле не нашёл треков с названием и исполнителем');
-      const sourceProvider = payload?.service && sourceLabels[payload.service] ? payload.service : state.sourceProvider;
+      const albumScope = window.MusicAlbumMatcher.albumsForScope(payload, 'all');
+      if (!tracks.length && !payload?.playlists?.length && !albumScope.albums?.rows?.length) throw new Error('В файле нет треков, плейлистов или подтверждённых альбомов');
+      const sourceProvider = payload?.service && Object.hasOwn(sourceLabels, payload.service) ? payload.service : 'file';
       loadTracks(tracks, label, {
         provider: sourceProvider,
         collectionName: payload?.collection?.name,
         collectionType: payload?.collection?.type,
         completeness: payload?.completeness,
         playlists: payload?.playlists,
-        ...(() => { const scope = window.MusicAlbumMatcher.albumsForScope(payload, 'all'); return { albums: scope.albums, albumsSkipped: scope.skipped }; })(),
+        albums: albumScope.albums,
+        albumsSkipped: albumScope.skipped,
       });
     } catch (error) {
       toast(error.message || 'Не удалось прочитать файл');

@@ -17,7 +17,7 @@ header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
 .connection-title b{font-size:13px}
 .connection span{color:var(--muted);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
 .connection[data-state="ready"] span,.connection[data-state="open"] span{color:var(--green)}
-.connection[data-state="partial"] span,.connection[data-state="scanning"] span{color:var(--amber)}
+.connection[data-state="partial"] span,.connection[data-state="stale"] span,.connection[data-state="scanning"] span{color:var(--amber)}
 .connection[data-state="failed"] span{color:var(--red)}
 .app-connection{display:grid;gap:6px;margin-top:11px;padding:12px;background:#202126;border:1px solid var(--line);border-radius:11px}
 .app-connection span{color:var(--muted);font-size:12.5px;line-height:1.45}

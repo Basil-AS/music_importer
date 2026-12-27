@@ -274,5 +274,4 @@
 
 - В этой таблице перечислены все операции именно этого pinned OpenAPI snapshot; это не полный инвентарь всех private/mobile/web запросов самого приложения Яндекс Музыки.
 - Library reads/writes и OAuth ручки в этой спецификации изучены статически. Live проверки проекта покрывают только `account/status`, likes read, `POST /tracks` для metadata и no-auth `/search`; пользовательские лайки/плейлисты не изменялись.
-- В snapshot server — `https://api.music.yandex.net`; ранее наблюдённые user-library браузерные и terminal routes шли на `https://api.music.yandex.ru`. В read-only no-auth проверке 27.10.2026 `/search` вернул `200 application/json` на обоих hostnames. Это не доказывает взаимозаменяемость всех endpoint/региональных hostnames.
 - Перед реализацией снова сравнивать путь, auth, content type, параметры и схемы с pinned spec и исходниками конкретной версии. Не пробовать mutating operations без заранее выбранного тестового объекта и write-authorization.

@@ -1061,3 +1061,13 @@ test('Zvuk stops a scan with no progress after two minutes', async () => {
   assert.equal(storage[ZVUK_KEY].scan.active, false);
   assert.equal(storage[ZVUK_KEY].captureEnabled, false);
 });
+
+test('settings popup can request read-only refresh without receiving private snapshots', async () => {
+  const app = bootWorker({ [ZVUK_KEY]: makeZvukState() });
+  const response = await app.callFrom({ type: 'music-importer:refresh-all-from-popup' }, 'chrome-extension://fixture-extension/popup.html');
+  assert.deepEqual(JSON.parse(JSON.stringify(response)), { ok: true });
+  assert.equal(app.createdTabs.length, 4);
+  const rejected = await app.callFrom({ type: 'music-importer:refresh-all-from-popup' }, 'http://127.0.0.1:8001/');
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error, /только странице расширения/i);
+});

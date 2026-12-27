@@ -20,11 +20,11 @@ The scan also reads `GET /v1/me/library/albums?limit=100&include=catalog` with t
 
 - The connector uses the logged-in web player's private runtime headers to call documented personal-library reads. It does not create a MusicKit developer token or store user credentials. Apple's public REST API normally requires a developer token; this browser-session route is specific to the first-party Apple Music web app and may change.
 - Apple is both a source connector and an experimental target writer. The target writer's documented REST operations pass fixtures; live use through the first-party page session is still unverified. See [`APPLE_TRANSFER.md`](APPLE_TRANSFER.md).
-- If the Apple library is not listed in the extension-hosted app, reload the unpacked extension in `chrome://extensions`, then reload the Apple Music tab and reopen Music Importer. The localhost page is only a fallback and cannot use the extension until its optional localhost permission is granted.
+- If the Apple library is not listed in the extension-hosted app, reload the unpacked extension in `chrome://extensions`, then reload the Apple Music tab and reopen Music Importer. The localhost page is only a fallback and cannot use the extension until its optional local page permission is granted.
 
 ## Live verification
 
-On 2026-10-28, a read-only refresh through the local app and unpacked extension returned a complete, selectable Apple Music library snapshot, including playlists. Account-specific counts and item names were omitted from the validation record. This establishes the source reader against the currently signed-in page session only; it does not validate any target catalog search or live write.
+Use the [live validation procedure](LIVE_VALIDATION.md). Confirm favorites, playlist catalog, and playlist items independently; fixture success is not a live transfer guarantee.
 
 ## References
 

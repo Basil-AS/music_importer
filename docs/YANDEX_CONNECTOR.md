@@ -32,11 +32,11 @@ Cookie значения и access tokens не читаются JavaScript-код
 - Этот документ описывает только reader: он выполняет GET и metadata POST. Yandex target writer реализован отдельно; см. [`YANDEX_TRANSFER.md`](YANDEX_TRANSFER.md). Live mutation всё ещё не проверялась.
 - Для общего сценария откройте Яндекс Музыку и нужные остальные сервисы в Chrome, войдите обычным способом и нажмите кнопку Music Importer в панели Chrome. Extension-hosted app запускает чтение всех открытых библиотек; Яндекс выбирается уже после сканирования как источник или цель. Если аккаунт не появился, перезагрузите unpacked extension и вкладку Яндекс Музыки. Live full-library scan и transfer пока требуют проверки.
 
-Исследовательские детали и ранее подтверждённые request shapes: [`providers/yandex-music.md` в API research](https://github.com/Basil-AS/music_importer/blob/feature/music-service-api-research/docs/providers/yandex-music.md).
+Исследовательские детали и ранее подтверждённые request shapes: [`providers/yandex-music.md` в API research](providers/yandex-music.md).
 
 ## Browser and terminal read-only shape check (2026-10-28)
 
-Из уже авторизованной страницы Chrome выполнены browser-credentialed fetches через `window.fetch`: `/account/status`, likes, playlist list, `list/kinds` и один playlist detail вернули HTTP 200. Likes ответ имеет `result.library.{uid,revision,playlistUuid,tracks}`, playlist catalog и independent kinds оба возвращают массивы, detail содержит `trackCount` и `tracks[]`. Отдельно публичный catalog search (`type=track`) вернул HTTP 200, а `POST /tracks` с form-urlencoded `track-ids` успешно гидрировал один публичный search result (HTTP 200). В terminal без credentials те же public search + one-track hydration вернули HTTP 200; ответы совпали по форме. Скрипты возвращали только статусы, типы и имена полей: UID, playlist kinds, названия, user track IDs и account collection sizes не сохранялись и не включались в PR. Это проверяет CORS/route shapes для чтения и metadata hydration, но не весь extension→app bridge и не hydration всей пользовательской библиотеки.
+The fixture contract expects account status, liked-track refs with revision, playlist catalog and kinds, and playlist detail. Hydrate only public metadata with POST /tracks. Validate pagination and completeness before using the data; see [live validation](LIVE_VALIDATION.md).
 
 ## Liked albums (fixture-only, not live-verified)
 

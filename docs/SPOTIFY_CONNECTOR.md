@@ -24,11 +24,7 @@ Chrome MV3 connector читает персональную библиотеку 
 
 ## Ограничения
 
-- Это private Web Player API, который Spotify может менять в любой момент. HTTP 401/403, GraphQL errors и неизвестная схема завершают сбор явной ошибкой. Последний live read вернул HTTP 401 на `fetchLibraryTracks`, поэтому complete snapshot не получен.
-- Для первого запроса Web Player должен уже выполнить запрос Pathfinder в текущей вкладке. Если заголовки ещё не наблюдались, откройте Spotify раздел с вашей библиотекой и повторите.
-- Комплект проверен только статически и mock/syntax проверками; пользовательский Spotify аккаунт и live endpoints в этой итерации не вызывались. В README и UI этот путь следует считать экспериментальным до live read-only sweep.
-- Предыдущий smoke scan дошёл до конца Liked Songs и завис до подтверждённого snapshot; повторное чтение уже завершилось явным HTTP 401. Таймауты и progress прошли fixture-тесты, но не устраняют текущий live auth/API отказ.
-- Все Spotify API paths остаются экспериментальными. Fixtures не доказывают live поиск или запись в аккаунт. Автоматический matcher и пакетная orchestration существуют, но точность и скорость на тысячах треков ещё не измерены.
+См. [универсальную процедуру проверок](LIVE_VALIDATION.md).
 
 ## Recovery after HTTP 401
 
@@ -36,11 +32,11 @@ Version `0.13.38` waits up to eight seconds for the Spotify page to issue a newe
 
 ## Последняя live-проверка
 
-2026-10-28: read-only refresh на открытой странице Liked Songs завершился `fetchLibraryTracks: HTTP 401`; полный snapshot не создан. На странице не было видимых кнопок входа, но это не доказывает, что private Pathfinder-запрос принимает текущую сессию. Точный ответ сервера, заголовки, cookies и токены не извлекались. Причина 401 не установлена; каталоговые запросы и playlist items после ошибки не запускались. Требуется повторная проверка после явного обновления/входа в Spotify, без вывода о работоспособности по одному заголовку вкладки.
+Для проверки сессии используйте явное действие обновления Spotify. HTTP 401 или таймаут не доказывают отсутствие входа; не продолжайте перенос до подтверждения полноты источника. См. [процедуру live-валидации](LIVE_VALIDATION.md).
 
 ## Локальный запуск
 
-Установите unpacked extension из `chrome-extension/` в Chrome Developer Mode. После изменения extension нажмите Reload на странице `chrome://extensions`, затем снова откройте Spotify Web Player и нажмите кнопку Music Importer в панели Chrome. Основной интерфейс открывается внутри расширения и не требует localhost-разрешения. Данные остаются локально; если пользовательский snapshot не подтверждён, его не передаём в matcher.
+Установите unpacked extension из `chrome-extension/` в Chrome Developer Mode. После изменения extension нажмите Reload на странице `chrome://extensions`, затем снова откройте Spotify Web Player и нажмите кнопку Music Importer в панели Chrome. Основной интерфейс открывается внутри расширения и не требует разрешения локальной страницы. Данные остаются локально; если пользовательский snapshot не подтверждён, его не передаём в matcher.
 
 ## Saved albums (fixture-only, not live-verified)
 

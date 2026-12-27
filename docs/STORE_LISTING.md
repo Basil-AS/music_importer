@@ -29,7 +29,7 @@ Music Importer — экспериментальное расширение, ко
 | `storage`, `unlimitedStorage` | Локальные снимки библиотек, кэш сопоставлений, журнал переноса |
 | host: `open.spotify.com`, `music.apple.com`, `music.yandex.ru`, `api.music.yandex.ru`, `zvuk.com`, `itunes.apple.com` | Запросы от имени вашей сессии на страницах сервисов; публичный поиск iTunes |
 | host: `basil-as.github.io` | Резервный веб-интерфейс на GitHub Pages |
-| optional host: `127.0.0.1`, `localhost` | Только для запасного локального интерфейса; основной не требует |
+| optional host: локальная страница | Только для запасного локального интерфейса; основной не требует |
 | content scripts | Мост между страницей сервиса и расширением на указанных доменах |
 
 ## Раскрытие данных (Privacy practices)
