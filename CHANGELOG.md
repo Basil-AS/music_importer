@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0
+
+Experimental prerelease. Live account verification is still required.
+
+- Prevent creating empty playlists when no tracks were matched yet: exclude non-empty playlists with zero matched tracks from `createTransferPlan`, keep `#importBtn` disabled until tracks/albums are matched (or only confirmed empty playlists exist), and block resuming legacy broken zero-operation recovery jobs.
+- Add Turkey (`TR`) and Russia (`RU`) to the Apple Music storefront selector.
+- Mitigate Apple Music `HTTP 429` bursts during catalog search with serialized request pacing and handle empty `{ results: {} }` song search payloads without false errors.
+- Add optional opt-in DeepSeek AI reranker (`#49`) for ambiguous tracks after local matching: local-only API key storage, minimal track/candidate metadata only, strict candidate ID allowlist validation, version-conflict rejection, request budget cap, timeout, cancellation, and full offline/no-key parity.
+
 ## 0.17.2
 
 Experimental prerelease. Live account verification is still required.

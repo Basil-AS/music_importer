@@ -12,6 +12,7 @@ const assets = [
   'privacy.html',
   'app.js',
   'matcher.js',
+  'deepseek-matcher.js',
   'album-matcher.js',
   'library-cache.js',
   'account-catalog.js',

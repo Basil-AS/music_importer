@@ -212,8 +212,9 @@
     $('#albumReviewStat').textContent = state.loaded && state.albums.length ? albumsReviewed : '—';
     $('#matchCount').textContent = state.loaded ? `${state.tracks.length} треков${state.albums.length ? ` · ${state.albums.length} альбомов` : ''}` : 'ожидает список';
     $('#selectedCount').textContent = `${selected + albumsSelected} выбрано`;
-    const hasPlaylistMappings = ['playlists', 'library'].includes(state.collectionType) && state.sourceSnapshot?.collections?.some((collection) => collection.type === 'playlists');
-    $('#importBtn').disabled = !state.targetProvider || (selected === 0 && albumsSelected === 0 && !hasPlaylistMappings) || searchBusy || albumsBusy || Boolean(state.unresolvedTransferJob);
+    const hasConfirmedEmptyPlaylists = ['playlists', 'library'].includes(state.collectionType)
+      && state.sourceSnapshot?.collections?.some((collection) => collection.type === 'playlists' && collection.itemCount === 0 && collection.completeness?.confirmed === true);
+    $('#importBtn').disabled = !state.targetProvider || (selected === 0 && albumsSelected === 0 && !hasConfirmedEmptyPlaylists) || searchBusy || albumsBusy || Boolean(state.unresolvedTransferJob);
     $('#searchBtn').disabled = !state.loaded || !state.targetProvider || searchBusy || albumsBusy;
     $('#targetProvider').disabled = searchBusy;
     $('#storefront').disabled = searchBusy;
@@ -1654,22 +1655,33 @@
     return plan;
   }
 
+  function isEmptyUnmatchedRecoveryJob(job) {
+    const plan = job?.recoveryPlan;
+    if (!plan || (plan.operations?.length || 0) > 0) return false;
+    return Array.isArray(plan.collectionMappings)
+      && plan.collectionMappings.some((mapping) => Number(mapping?.sourceItemCount) > 0 && Number(mapping?.selectedItemCount) === 0);
+  }
+
   function renderUnresolvedTransferJob() {
     const job = state.unresolvedTransferJob;
     const warning = $('#transferJobWarning');
     if (!warning) return;
     warning.classList.toggle('show', Boolean(job));
+    const emptyUnmatchedJob = isEmptyUnmatchedRecoveryJob(job);
     const resumeButton = $('#resumeTransferJob');
     if (resumeButton) {
-      resumeButton.hidden = !job?.recoveryPlan;
-      resumeButton.disabled = state.transferInProgress || !job?.recoveryPlan;
+      resumeButton.hidden = !job?.recoveryPlan || emptyUnmatchedJob;
+      resumeButton.disabled = state.transferInProgress || !job?.recoveryPlan || emptyUnmatchedJob;
     }
     if (!job) return;
     const source = providerLabels[job.sourceProvider] || job.sourceProvider;
     const target = providerLabels[job.targetProvider] || job.targetProvider;
     const progress = job.progress?.phase ? ` Этап: ${job.progress.phase}${job.progress.total != null ? ` (${job.progress.completed ?? 0}/${job.progress.total})` : ''}.` : '';
     const outcome = job.outcome ? ` ${job.outcome}` : '';
-    $('#transferJobDetails').textContent = `${source} → ${target} · ${job.operationCount} записей${job.albumCount ? ` (альбомов: ${job.albumCount})` : ''} · ${job.playlistCount} плейлистов.${progress}${outcome}`;
+    const extraHint = emptyUnmatchedJob
+      ? ' План создан до сопоставления треков (0 выбранных совпадений); продолжение отключено, чтобы не создавать пустые плейлисты. Нажмите «Я сверил аккаунт вручную», затем выполните поиск совпадений.'
+      : '';
+    $('#transferJobDetails').textContent = `${source} → ${target} · ${job.operationCount} записей${job.albumCount ? ` (альбомов: ${job.albumCount})` : ''} · ${job.playlistCount} плейлистов.${progress}${outcome}${extraHint}`;
   }
 
   async function refreshUnresolvedTransferJob() {
@@ -2401,6 +2413,116 @@
     }
   });
 
+  let deepseekAbortController = null;
+  function refreshDeepseekControls() {
+    const matcher = window.MusicDeepSeekMatcher;
+    const enabledBox = $('#deepseekEnabled');
+    const keyInput = $('#deepseekApiKey');
+    const rerankBtn = $('#deepseekRerankBtn');
+    const cancelBtn = $('#cancelDeepseekBtn');
+    const statusEl = $('#deepseekStatus');
+    if (!matcher || !enabledBox || !keyInput || !rerankBtn) return;
+    const cfg = matcher.loadConfig();
+    const ambiguousCount = state.tracks.filter((track) => track.searched && !track.match && track.matches?.length > 0 && !track.userExcluded).length;
+    const running = Boolean(deepseekAbortController);
+    rerankBtn.disabled = running || state.searching || state.transferInProgress || !cfg.enabled || !cfg.apiKey || ambiguousCount === 0;
+    rerankBtn.textContent = ambiguousCount ? `Разобрать спорные (${Math.min(ambiguousCount, cfg.budget)})` : 'Разобрать спорные';
+    if (cancelBtn) cancelBtn.hidden = !running;
+    if (statusEl && !running) {
+      statusEl.textContent = !cfg.enabled
+        ? 'Выключено (используется локальное сопоставление).'
+        : !cfg.apiKey
+          ? 'Введите API-ключ DeepSeek для разбора спорных совпадений.'
+          : ambiguousCount
+            ? `Готово к разбору спорных: ${ambiguousCount} (лимит ${cfg.budget} за запуск).`
+            : 'Спорных треков с кандидатами пока нет.';
+    }
+  }
+
+  if (window.MusicDeepSeekMatcher && $('#deepseekEnabled') && $('#deepseekApiKey')) {
+    const initialCfg = window.MusicDeepSeekMatcher.loadConfig();
+    $('#deepseekEnabled').checked = initialCfg.enabled;
+    $('#deepseekApiKey').value = initialCfg.apiKey;
+    const persistDeepseek = () => {
+      window.MusicDeepSeekMatcher.saveConfig({
+        enabled: $('#deepseekEnabled').checked,
+        apiKey: $('#deepseekApiKey').value,
+      });
+      refreshDeepseekControls();
+    };
+    $('#deepseekEnabled').addEventListener('change', persistDeepseek);
+    $('#deepseekApiKey').addEventListener('input', persistDeepseek);
+    $('#clearDeepseekKey')?.addEventListener('click', () => {
+      window.MusicDeepSeekMatcher.clearApiKey();
+      $('#deepseekEnabled').checked = false;
+      $('#deepseekApiKey').value = '';
+      refreshDeepseekControls();
+      toast('Ключ DeepSeek удалён');
+    });
+    $('#cancelDeepseekBtn')?.addEventListener('click', () => {
+      deepseekAbortController?.abort();
+    });
+    $('#deepseekRerankBtn')?.addEventListener('click', async () => {
+      if (deepseekAbortController || state.searching || state.transferInProgress) return;
+      const cfg = window.MusicDeepSeekMatcher.loadConfig();
+      if (!cfg.enabled || !cfg.apiKey) return;
+      const ambiguous = state.tracks
+        .filter((track) => track.searched && !track.match && track.matches?.length > 0 && !track.userExcluded)
+        .slice(0, cfg.budget);
+      if (!ambiguous.length) return;
+      deepseekAbortController = new AbortController();
+      refreshDeepseekControls();
+      let suggested = 0;
+      let processed = 0;
+      try {
+        for (const track of ambiguous) {
+          if (deepseekAbortController.signal.aborted) break;
+          processed += 1;
+          if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `DeepSeek проверяет ${processed} из ${ambiguous.length}…`;
+          try {
+            const result = await window.MusicDeepSeekMatcher.rerankAmbiguousTrack({
+              sourceTrack: track,
+              candidates: track.matches,
+              apiKey: cfg.apiKey,
+              model: cfg.model,
+              signal: deepseekAbortController.signal,
+            });
+            if (result?.selectedId) {
+              const picked = track.matches.find((candidate) => String(candidate.trackId ?? candidate.providerId ?? candidate.id ?? '') === result.selectedId);
+              if (picked) {
+                track.match = picked;
+                track.selected = true;
+                track.autoMatched = false;
+                track.matchReason = 'deepseek_suggested';
+                track.matchConfidence = result.confidence || 0.75;
+                suggested += 1;
+              }
+            }
+          } catch (error) {
+            if (error?.name === 'AbortError') break;
+            if (Number(error?.status) === 401 || Number(error?.status) === 402) {
+              toast(error.status === 401 ? 'Неверный API-ключ DeepSeek.' : 'Недостаточно средств на балансе DeepSeek.');
+              break;
+            }
+          }
+        }
+        renderTracks();
+        updateCounts();
+        toast(suggested ? `DeepSeek предложил совпадения: ${suggested} из ${processed} (проверьте перед переносом).` : `DeepSeek проверил ${processed} спорных треков без новых совпадений.`);
+      } finally {
+        deepseekAbortController = null;
+        refreshDeepseekControls();
+      }
+    });
+  }
+
+  const baseUpdateCounts = updateCounts;
+  updateCounts = function updateCountsWithDeepseek() {
+    baseUpdateCounts();
+    refreshDeepseekControls();
+  };
+
+  $('#deepseekForm')?.addEventListener('submit', (event) => event.preventDefault());
   updateCounts();
   updateTargetLabel();
   void updateMatchCacheStatus();
