@@ -27,7 +27,7 @@ test('CSV and JSON upload has a keyboard reachable button that opens the native 
 test('interactive controls have visible focus styles and skipped tracks retain full text contrast', () => {
   const css = fs.readFileSync(require.resolve('../demo/styles.css'), 'utf8');
   assert.match(css, /button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible/);
-  assert.match(css, /\.track\.skipped\s*\{\s*border-left:\s*3px solid var\(--amber\)\s*\}/);
+  assert.match(css, /\.track\.skipped\s*\{\s*background:\s*#f2c8790e;\s*box-shadow:\s*inset 0 0 0 1px #f2c87938\s*\}/);
   assert.doesNotMatch(css, /\.track\.skipped\s*\{[^}]*opacity\s*:/);
   assert.match(css, /\.include,\.album-include\s*\{[^}]*width:\s*24px;\s*height:\s*24px/);
 });

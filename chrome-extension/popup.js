@@ -206,6 +206,21 @@ $('#openAppBtn').addEventListener('click', async () => {
   else await chrome.tabs.create({ url: extensionAppUrl });
 });
 
+$('#refreshAllBtn')?.addEventListener('click', async () => {
+  const button = $('#refreshAllBtn');
+  button.disabled = true;
+  button.textContent = 'Запускаем обновление…';
+  try {
+    await chrome.runtime.sendMessage({ type: 'music-importer:get-all-libraries', refresh: true });
+    await render();
+  } catch {
+    $('#appConnectionHelp').textContent = 'Не удалось запустить обновление. Откройте Music Importer.';
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Обновить все библиотеки';
+  }
+});
+
 $('#startBtn').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   let isZvuk = false;
