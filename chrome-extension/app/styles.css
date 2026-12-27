@@ -1259,6 +1259,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background:#20202a20
 }
 
+:root[data-theme="light"] .logo,
+:root[data-theme="light"] .step.active .step-num {
+  color:#ffffff
+}
+
 :root[data-theme="light"] .card {
   background:linear-gradient(160deg,#fff,#fafafd);
   border-color:#20202a16;
@@ -1576,4 +1581,59 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     transition:none;
     transform:none
   }
+}
+
+.ai-assist {
+  margin:14px 0 8px;
+  padding-top:12px;
+  border-top:1px solid #ffffff12
+}
+
+.ai-assist summary {
+  cursor:pointer;
+  color:var(--text);
+  font-size:12.5px;
+  font-weight:600;
+  padding:2px 0
+}
+
+.ai-assist-body {
+  display:grid;
+  gap:10px;
+  margin-top:10px
+}
+
+.ai-field {
+  display:grid;
+  gap:5px;
+  color:var(--muted);
+  font-size:12px
+}
+
+.ai-field input {
+  width:100%;
+  min-height:36px;
+  background:var(--control-bg);
+  border:1px solid var(--control-border);
+  color:var(--text);
+  border-radius:8px;
+  padding:6px 10px;
+  font-size:12.5px
+}
+
+.ai-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px
+}
+
+:root[data-theme="light"] .ai-assist {
+  border-top-color:#00000014
+}
+
+:root[data-theme="light"] .ai-field input {
+  background:#ffffff;
+  border-color:#d4d6de;
+  color:#14161c
 }

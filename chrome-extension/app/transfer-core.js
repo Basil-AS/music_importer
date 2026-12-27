@@ -231,6 +231,11 @@
       match: { method: album.matchReason || 'manual_review', confidence: album.matchConfidence || null, automatic: Boolean(album.autoMatched) },
     }));
 
+    const transferableMappings = [...playlists.values()].filter((mapping) =>
+      mapping.selectedItemCount > 0
+      || (mapping.sourceItemCount === 0 && mapping.completeness?.confirmed === true),
+    );
+
     return {
       schemaVersion: 3,
       type: 'music-transfer-plan',
@@ -241,7 +246,7 @@
         collections: sourceCollectionSummaries,
       },
       target: { provider: targetProvider, collectionType: targetCollectionType, collectionName: targetCollectionName, storefront },
-      collectionMappings: [...playlists.values()],
+      collectionMappings: transferableMappings,
       operations: [...chosen.map(({ track }) => ({
         source: normalizeTrack(track, sourceSnapshot.provider),
         target: {

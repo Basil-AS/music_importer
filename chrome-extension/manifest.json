@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Music Importer — local account connector",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "description": "Read and transfer signed-in music libraries locally for Music Importer.",
   "icons": {
     "16": "icons/icon16.png",
@@ -11,7 +11,7 @@
   "minimum_chrome_version": "111",
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": ["https://zvuk.com/*", "https://open.spotify.com/*", "https://music.yandex.ru/*", "https://api.music.yandex.ru/*", "https://music.apple.com/*", "https://itunes.apple.com/*", "https://basil-as.github.io/*"],
-  "optional_host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["http://127.0.0.1/*", "http://localhost/*", "https://api.deepseek.com/*"],
   "action": {
     "default_title": "Открыть Music Importer",
     "default_icon": {

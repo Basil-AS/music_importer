@@ -408,6 +408,20 @@
     };
   }
 
+  let lastCatalogRequestAt = 0;
+  let catalogRequestQueue = Promise.resolve();
+  const catalogMinIntervalMs = 200;
+
+  function paceCatalogRequest() {
+    const next = catalogRequestQueue.then(async () => {
+      const wait = catalogMinIntervalMs - (Date.now() - lastCatalogRequestAt);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      lastCatalogRequestAt = Date.now();
+    });
+    catalogRequestQueue = next.catch(() => {});
+    return next;
+  }
+
   async function searchCatalog(query, storefront) {
     const country = String(storefront || '').toLowerCase();
     const term = String(query || '').trim().slice(0, 400);
@@ -418,9 +432,13 @@
       ? new URLSearchParams({ 'filter[isrc]': isrcQuery[1].toUpperCase(), limit: '25' })
       : new URLSearchParams({ term, types: 'songs', limit: '25' });
     const path = isrcQuery ? `/v1/catalog/${country}/songs?${params}` : `/v1/catalog/${country}/search?${params}`;
+    await paceCatalogRequest();
     // Let the shared library-search engine enforce the catalog's Retry-After delay.
     const result = await request(path, { allowCatalog: true, retry: false });
     const songs = isrcQuery ? result?.data : result?.results?.songs?.data;
+    if (!isrcQuery && songs === undefined && result?.results && typeof result.results === 'object' && !Object.keys(result.results).length) {
+      return [];
+    }
     if (!Array.isArray(songs)) throw new Error('Каталог Apple Music вернул неожиданный формат поиска.');
     return songs.map(normalizeCatalogSong);
   }
