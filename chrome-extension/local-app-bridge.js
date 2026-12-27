@@ -17,9 +17,13 @@
     zvuk: new Set(['search-tracks', 'search-album-tracks', 'search-albums', 'execute-transfer']),
   };
 
+  function extensionVersion() {
+    try { return String(chrome?.runtime?.getManifest?.()?.version || ''); } catch { return ''; }
+  }
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'music-importer:bridge-health') {
-      sendResponse({ ok: true, version: chrome.runtime.getManifest().version });
+      sendResponse({ ok: true, version: extensionVersion() });
       return false;
     }
     if (!['music-importer:yandex-progress', 'music-importer:apple-progress', 'music-importer:zvuk-progress', 'music-importer:spotify-progress'].includes(message?.type)) return false;
@@ -39,11 +43,13 @@
     if (!/^[a-z0-9-]{16,80}$/i.test(requestId)) return;
 
     if (event.data.type === 'extension-ping') {
+      const version = extensionVersion();
+      if (!version) return;
       window.postMessage({
         source: marker,
         type: 'extension-ready',
         requestId,
-        version: chrome.runtime.getManifest().version,
+        version,
       }, location.origin);
       return;
     }
@@ -116,6 +122,7 @@
           type: 'all-libraries-response',
           requestId,
           libraries: {},
+          partialLibraries: {},
           statuses: {},
           pending: false,
           error: 'Не удалось связаться с расширением Chrome.',

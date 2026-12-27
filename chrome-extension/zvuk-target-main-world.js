@@ -71,25 +71,60 @@
     checkpointWaiters.get(String(event.data.checkpointId || ''))?.(event.data.ok === true);
   });
 
+  const readOnlyOperations = new Set(['search', 'getCollectionIds', 'getPaginatedCollection', 'getPlaylistTracks']);
+
   async function graphql(operationName, query, variables = {}) {
-    const response = await window.fetch('/api/v1/graphql', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operationName, query, variables }),
-    });
-    if (!response.ok) throw Object.assign(new Error(`Звук: GraphQL ${operationName} ответил HTTP ${response.status}.`), {
-      status: response.status,
-      retryAfter: response.headers?.get?.('retry-after') || null,
-    });
-    let payload;
-    try { payload = await response.json(); }
-    catch { throw new Error(`Звук: GraphQL ${operationName} вернул не JSON.`); }
-    if (Array.isArray(payload?.errors) && payload.errors.length) {
-      throw new Error(`Звук: ${String(payload.errors[0]?.message || `ошибка ${operationName}`).slice(0, 300)}`);
+    const retryableOp = readOnlyOperations.has(operationName);
+    const maxAttempts = retryableOp ? 3 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
+      try {
+        const response = await window.fetch('/api/v1/graphql', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operationName, query, variables }),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!response.ok) {
+          const status = response.status;
+          const retryAfter = response.headers?.get?.('retry-after') || null;
+          if (retryableOp && attempt < maxAttempts - 1 && (status === 408 || status >= 500)) {
+            await new Promise((resolve) => setTimeout(resolve, 400 * (2 ** attempt)));
+            continue;
+          }
+          throw Object.assign(new Error(`Звук: GraphQL ${operationName} ответил HTTP ${status}.`), {
+            status,
+            retryAfter,
+          });
+        }
+        let payload;
+        try { payload = await response.json(); }
+        catch { throw new Error(`Звук: GraphQL ${operationName} вернул не JSON.`); }
+        if (Array.isArray(payload?.errors) && payload.errors.length) {
+          throw new Error(`Звук: ${String(payload.errors[0]?.message || `ошибка ${operationName}`).slice(0, 300)}`);
+        }
+        if (!payload?.data || typeof payload.data !== 'object') throw new Error(`Звук: пустой ответ GraphQL ${operationName}.`);
+        return payload.data;
+      } catch (error) {
+        if (controller?.signal?.aborted) {
+          if (retryableOp && attempt < maxAttempts - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 400 * (2 ** attempt)));
+            continue;
+          }
+          throw new Error(`Звук: GraphQL ${operationName} не ответил за 45 секунд.`);
+        }
+        if (retryableOp && attempt < maxAttempts - 1 && error?.name === 'TypeError') {
+          await new Promise((resolve) => setTimeout(resolve, 400 * (2 ** attempt)));
+          continue;
+        }
+        throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
-    if (!payload?.data || typeof payload.data !== 'object') throw new Error(`Звук: пустой ответ GraphQL ${operationName}.`);
-    return payload.data;
+    throw new Error(`Звук: GraphQL ${operationName} не выполнен.`);
   }
 
   function idOf(item) {
