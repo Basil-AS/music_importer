@@ -57,7 +57,11 @@ test('extension and deployment are scoped to the project Pages URL', () => {
   for (const iconPath of Object.values(manifest.icons)) {
     assert.ok(fs.existsSync(require.resolve(`../chrome-extension/${iconPath}`)), `missing extension icon ${iconPath}`);
   }
-  assert.equal(manifest.version, '0.15.5');
+  assert.equal(manifest.version, '0.16.0');
+  const zvukMainScript = manifest.content_scripts.find((script) => script.js.includes('main-world.js'));
+  const zvukBridgeScript = manifest.content_scripts.find((script) => script.js.includes('bridge.js'));
+  assert.ok(zvukMainScript?.matches.includes('https://zvuk.com/*'));
+  assert.ok(zvukBridgeScript?.matches.includes('https://zvuk.com/*'));
 
   const appHtml = fs.readFileSync(require.resolve('../demo/index.html'), 'utf8');
   assert.match(appHtml, /<h1>Перенос музыки<\/h1>/);

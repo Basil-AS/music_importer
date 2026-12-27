@@ -418,3 +418,98 @@ test('Zvuk falls back to getCollectionIds + getPlaylists when page-2 cursor retu
   const savedPlaylists = messages.filter((m) => m.type === 'playlist-list-page').flatMap((m) => m.playlists || []);
   assert.ok(savedPlaylists.some((p) => p.id === 'pl-2'), 'should include page-2 playlist recovered via fallback');
 });
+
+test('Zvuk target retries transient HTTP 502 on read-only search without throwing', async () => {
+  const targetSource = fs.readFileSync(path.join(__dirname, '..', 'chrome-extension', 'zvuk-target-main-world.js'), 'utf8');
+  const listeners = [];
+  const messages = [];
+  let attempts = 0;
+
+  const win = {
+    location: { origin: 'https://zvuk.com', href: 'https://zvuk.com/' },
+    addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
+    postMessage(data) { messages.push(data); },
+    fetch: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return { ok: false, status: 502, headers: new Headers(), async json() { return {}; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        async json() {
+          return {
+            data: {
+              search: {
+                tracks: {
+                  items: [{
+                    id: '9001',
+                    title: 'Recovered Track',
+                    duration: 210000,
+                    artists: [{ id: 'a1', title: 'Artist' }],
+                    release: { id: 'r1', title: 'Album' },
+                  }],
+                },
+              },
+            },
+          };
+        },
+      };
+    },
+    Headers, AbortController, setTimeout: (fn) => setTimeout(fn, 1), clearTimeout,
+  };
+  win.window = win;
+  vm.runInNewContext(targetSource, {
+    window: win, location: win.location, Headers, AbortController,
+    setTimeout: win.setTimeout, clearTimeout,
+    console, Map, Set, Promise, Date, Math, Number, String, Array, Object, Error, RegExp, JSON,
+  });
+
+  listeners.forEach((fn) => fn({
+    source: win,
+    origin: 'https://zvuk.com',
+    data: { source: 'music-importer-zvuk-target', type: 'search-tracks', requestId: 'zvuk-search-req-0001', query: 'Recovered Track' },
+  }));
+
+  for (let i = 0; i < 100; i += 1) {
+    if (messages.some((m) => m.type === 'command-response')) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  assert.equal(attempts, 2);
+  const response = messages.find((m) => m.type === 'command-response');
+  assert.equal(response?.ok, true);
+  assert.equal(response?.results?.length, 1);
+  assert.equal(response.results[0].trackId, '9001');
+});
+
+test('local-app-bridge absorbs invalidated extension context on extension-ping', () => {
+  const bridgeSource = fs.readFileSync(path.join(__dirname, '..', 'chrome-extension', 'local-app-bridge.js'), 'utf8');
+  let listener = null;
+  const messages = [];
+  const win = {
+    addEventListener(type, fn) { if (type === 'message') listener = fn; },
+    postMessage(data) { messages.push(data); },
+  };
+  vm.runInNewContext(bridgeSource, {
+    window: win,
+    location: { origin: 'http://127.0.0.1:8001', pathname: '/' },
+    Map, Set, String, Array, RegExp, Object,
+    chrome: {
+      runtime: {
+        getManifest() { throw new Error('Extension context invalidated.'); },
+        onMessage: { addListener() {} },
+      },
+    },
+  });
+
+  assert.doesNotThrow(() => {
+    listener?.({
+      source: win,
+      origin: 'http://127.0.0.1:8001',
+      data: { source: 'music-importer-local-app', type: 'extension-ping', requestId: 'ping-invalidated-0001' },
+    });
+  });
+  assert.equal(messages.length, 0);
+});

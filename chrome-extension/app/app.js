@@ -490,6 +490,9 @@
         const skippedPlaylists = Number(snapshot.completeness?.skippedPlaylistsCount) || 0;
         collectionParts.push(`Плейлисты: ${snapshot.playlists?.length || 0}${skippedPlaylists ? ` (пропущено: ${skippedPlaylists})` : ''}`);
         collections.textContent = collectionParts.join(' · ');
+        collections.title = skippedPlaylists && Array.isArray(snapshot.skippedPlaylists)
+          ? `Пропущены с ошибкой: ${snapshot.skippedPlaylists.map((item) => item.title).filter(Boolean).slice(0, 10).join(', ')}`
+          : '';
         collections.hidden = false;
         if (scanning) {
           label.textContent = status.message || `Обновляем ${sourceLabels[provider]}…`;
