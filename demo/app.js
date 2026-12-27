@@ -234,9 +234,14 @@
   function filteredTrackEntries() {
     const filter = $('#trackStatusFilter').value || 'all';
     const sort = $('#trackSort').value || 'source';
+    const query = String($('#trackTextFilter')?.value || '').trim().toLowerCase();
     const needsReview = (track) => track.searchError || track.metadataComplete === false
       || (track.searched && !track.match && !track.userExcluded);
     const rows = state.tracks.map((track, index) => ({ track, index })).filter(({ track }) => {
+      if (query) {
+        const haystack = `${track.title || ''} ${track.artist || ''} ${track.album || ''} ${track.sourceCollectionName || ''}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
       if (filter === 'review') return needsReview(track);
       if (filter === 'matched') return Boolean(track.match) && !track.userExcluded;
       if (filter === 'missing') return track.searched && !track.matches.length && !track.searchError;
@@ -1774,11 +1779,7 @@
   }));
 
   $('#loadBtn').addEventListener('click', () => loadTracks(demoTracks, 'Демо-данные', { provider: 'file' }));
-  $('#uploadFileBtn').addEventListener('click', () => {
-    if (!$('#uploadFileBtn').disabled) $('#fileInput').click();
-  });
-  $('#fileInput').addEventListener('change', async (event) => {
-    const file = event.target.files[0];
+  async function importUploadedFile(file) {
     if (!file) return;
     try {
       const text = (await file.text()).replace(/^\uFEFF/, '');
@@ -1805,10 +1806,36 @@
       });
     } catch (error) {
       toast(error.message || 'Не удалось прочитать файл');
+    }
+  }
+
+  $('#uploadFileBtn').addEventListener('click', () => {
+    if (!$('#uploadFileBtn').disabled) $('#fileInput').click();
+  });
+  $('#fileInput').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    try {
+      await importUploadedFile(file);
     } finally {
       event.target.value = '';
     }
   });
+  const sourceCard = document.querySelector('section.card[aria-labelledby="source-heading"]');
+  if (sourceCard) {
+    const setDragState = (active) => sourceCard.classList.toggle('drag-over', active && !$('#uploadFileBtn').disabled);
+    sourceCard.addEventListener('dragenter', (event) => { event.preventDefault(); setDragState(true); });
+    sourceCard.addEventListener('dragover', (event) => { event.preventDefault(); setDragState(true); });
+    sourceCard.addEventListener('dragleave', (event) => {
+      if (!sourceCard.contains(event.relatedTarget)) setDragState(false);
+    });
+    sourceCard.addEventListener('drop', async (event) => {
+      event.preventDefault();
+      setDragState(false);
+      if ($('#uploadFileBtn').disabled) return;
+      const file = event.dataTransfer?.files?.[0];
+      if (file) await importUploadedFile(file);
+    });
+  }
 
   function requestAllLibraries(refresh = false, refreshProviders = null) {
     if (!window.crypto?.randomUUID) return Promise.reject(new Error('Этот браузер не поддерживает запрос к локальному расширению.'));
@@ -2097,6 +2124,29 @@
     trackPage = 0;
     renderTracks();
   });
+  $('#trackTextFilter')?.addEventListener('input', () => {
+    trackPage = 0;
+    renderTracks();
+  });
+  $('#trackTextFilter')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && event.target.value) {
+      event.preventDefault();
+      event.target.value = '';
+      trackPage = 0;
+      renderTracks();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const tag = String(document.activeElement?.tagName || '').toLowerCase();
+    if (['input', 'select', 'textarea'].includes(tag) || document.activeElement?.isContentEditable) return;
+    const filterInput = $('#trackTextFilter');
+    if (filterInput && !$('#trackTools')?.hidden) {
+      event.preventDefault();
+      filterInput.focus();
+      filterInput.select();
+    }
+  });
   $('#selectVisibleMatches').addEventListener('click', () => {
     const start = trackPage * trackPageSize;
     const visibleMatches = filteredTrackEntries().slice(start, start + trackPageSize)
@@ -2133,6 +2183,7 @@
     state.report = null;
     $('#trackStatusFilter').value = 'all';
     $('#trackSort').value = 'source';
+    if ($('#trackTextFilter')) $('#trackTextFilter').value = '';
     $('#report').classList.remove('show');
     $('#searchStatus').textContent = 'Поиск не запускался';
     $('#reviewSub').textContent = 'Загрузите список и найдите версии песен';
