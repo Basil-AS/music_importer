@@ -1,14 +1,29 @@
 const $ = (selector) => document.querySelector(selector);
 const send = (type, detail = {}) => chrome.runtime.sendMessage({ type: `zvuk:${type}`, ...detail });
 const providers = [
-  { id: 'apple-music', statusId: '#appleStatus', origin: 'https://music.apple.com' },
-  { id: 'spotify', statusId: '#spotifyStatus', origin: 'https://open.spotify.com' },
-  { id: 'yandex-music', statusId: '#yandexStatus', origin: 'https://music.yandex.ru' },
-  { id: 'zvuk', statusId: '#zvukStatus', origin: 'https://zvuk.com' },
+  { id: 'apple-music', statusId: '#appleStatus', origin: 'https://music.apple.com', url: 'https://music.apple.com/' },
+  { id: 'spotify', statusId: '#spotifyStatus', origin: 'https://open.spotify.com', url: 'https://open.spotify.com/' },
+  { id: 'yandex-music', statusId: '#yandexStatus', origin: 'https://music.yandex.ru', url: 'https://music.yandex.ru/' },
+  { id: 'zvuk', statusId: '#zvukStatus', origin: 'https://zvuk.com', url: 'https://zvuk.com/favorites' },
 ];
 const extensionAppUrl = chrome.runtime.getURL('app/index.html');
 let appTargetTabId = null;
 let appPermissionOrigin = null;
+
+if ($('#extVersion')) {
+  try { $('#extVersion').textContent = `v${chrome.runtime.getManifest().version}`; } catch { /* Ignore */ }
+}
+
+for (const provider of providers) {
+  document.querySelector(`[data-provider="${provider.id}"]`)?.addEventListener('click', async () => {
+    const tabs = await chrome.tabs.query({});
+    const existing = tabs.find((candidate) => {
+      try { return new URL(candidate.url || '').origin === provider.origin; } catch { return false; }
+    });
+    if (existing?.id) await chrome.tabs.update(existing.id, { active: true });
+    else await chrome.tabs.create({ url: provider.url });
+  });
+}
 
 function localPermissionOrigin(url) {
   if (url.protocol !== 'http:') return null;
@@ -17,15 +32,20 @@ function localPermissionOrigin(url) {
   return null;
 }
 
+
 async function renderConnections() {
-  const tabs = await chrome.tabs.query({});
+  const [tabs, stored] = await Promise.all([
+    chrome.tabs.query({}),
+    chrome.storage.local.get(['providerLibraryBridge', 'zvukFavoriteCapture']).catch(() => ({})),
+  ]);
   for (const provider of providers) {
     const tab = tabs.find((candidate) => {
       try { return new URL(candidate.url || '').origin === provider.origin; } catch { return false; }
     });
     const card = document.querySelector(`[data-provider="${provider.id}"]`);
-    card.dataset.state = tab ? 'open' : 'closed';
-    $(provider.statusId).textContent = tab ? 'Вкладка открыта' : 'Нет открытой вкладки';
+    const summary = MusicPopupStatus.summarizeProviderStatus(provider.id, Boolean(tab), stored?.providerLibraryBridge, stored?.zvukFavoriteCapture);
+    card.dataset.state = summary.state;
+    $(provider.statusId).textContent = summary.text;
   }
 
   const appTabs = tabs.filter((candidate) => {
@@ -50,7 +70,7 @@ async function renderConnections() {
   $('#connectAppBtn').hidden = true;
   if (!appTab) {
     $('#appConnectionStatus').textContent = 'Приложение не открыто';
-    $('#appConnectionHelp').textContent = 'Запустите локальный сервер и откройте его страницу.';
+    $('#appConnectionHelp').textContent = 'Нажмите «Открыть Music Importer», чтобы запустить встроенное приложение.';
     return;
   }
   const appUrl = new URL(appTab.url);
@@ -135,7 +155,8 @@ function getCompleteness(state) {
 
 async function render() {
   await renderConnections();
-  const state = await send('state');
+  const state = await send('state').catch(() => null);
+  if (!state) return;
   $('#trackCount').textContent = String(state.tracks.length);
   $('#playlistCount').textContent = String(state.playlists.length);
   $('#completeness').textContent = getCompleteness(state);
@@ -157,6 +178,22 @@ $('#openAppBtn').addEventListener('click', async () => {
   const appTab = tabs.find((candidate) => candidate.url === extensionAppUrl);
   if (appTab?.id) await chrome.tabs.update(appTab.id, { active: true });
   else await chrome.tabs.create({ url: extensionAppUrl });
+});
+
+$('#refreshAllBtn')?.addEventListener('click', async () => {
+  const button = $('#refreshAllBtn');
+  button.disabled = true;
+  button.textContent = 'Запускаем обновление…';
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'music-importer:refresh-all-from-popup' });
+    if (response?.ok !== true) throw new Error(response?.error || 'Обновление не запущено');
+    await render();
+  } catch {
+    $('#appConnectionHelp').textContent = 'Не удалось запустить обновление. Откройте Music Importer.';
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Обновить все библиотеки';
+  }
 });
 
 $('#startBtn').addEventListener('click', async () => {
@@ -277,7 +314,7 @@ function downloadJSON(payload, filename) {
 }
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.zvukFavoriteCapture) render();
+  if (changes.zvukFavoriteCapture || changes.providerLibraryBridge) render();
 });
 render();
 setInterval(() => void renderConnections(), 2000);

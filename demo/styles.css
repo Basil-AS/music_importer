@@ -13,7 +13,7 @@
   --radius:18px;
   --control-bg:#222329;
   --control-border:#3a3b43;
-  font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif
 }
 
 * {
@@ -121,7 +121,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   border-radius:50%;
   display:grid;
   place-items:center;
-  font-size:11px
+  font-size:12px
 }
 
 .step.active {
@@ -181,7 +181,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .count {
-  font-size:11px;
+  font-size:12px;
   border:1px solid var(--line);
   border-radius:99px;
   padding:4px 9px;
@@ -246,7 +246,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .source-status {
-  font-size:11px;
+  font-size:12px;
   color:var(--muted);
   margin-top:10px;
   min-height:16px;
@@ -273,7 +273,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background:transparent;
   border-radius:9px;
   padding:7px 6px;
-  font-size:11px
+  font-size:12px
 }
 
 .connect:hover, .source-retry:hover {
@@ -335,7 +335,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 .quiet {
   color:var(--muted);
-  font-size:11px
+  font-size:12px
 }
 
 .playlist-row {
@@ -413,7 +413,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .track-artist {
-  font-size:11px;
+  font-size:12px;
   color:var(--muted);
   white-space:nowrap;
   overflow:hidden;
@@ -428,7 +428,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   color:var(--text);
   border-radius:8px;
   padding:7px;
-  font-size:11px
+  font-size:12px
 }
 
 .match input::placeholder {
@@ -440,7 +440,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .confidence {
-  font-size:11px;
+  font-size:12px;
   color:var(--green);
   margin-top:3px
 }
@@ -454,7 +454,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .badge {
-  font-size:11px;
+  font-size:12px;
   border:1px solid #42602e;
   color:var(--green);
   padding:4px 7px;
@@ -479,7 +479,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .track.skipped {
-  border-left:3px solid var(--amber)
+  background:#f2c8790e;
+  box-shadow:inset 0 0 0 1px #f2c87938
 }
 
 .review-tools {
@@ -496,7 +497,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   padding:0;
   background:none;
   color:#d5d3dc;
-  font-size:11px;
+  font-size:12px;
   text-decoration:underline;
   text-decoration-color:#6a6871;
   text-underline-offset:3px
@@ -540,7 +541,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .dest-sub {
-  font-size:10px;
+  font-size:12px;
   color:var(--muted)
 }
 
@@ -550,7 +551,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   align-items:center;
   border-top:1px solid #ffffff0d;
   padding:10px 0;
-  font-size:11px;
+  font-size:12px;
   color:#cbcad0
 }
 
@@ -564,7 +565,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .privacy {
-  font-size:11px;
+  font-size:12px;
   color:var(--muted);
   line-height:1.6
 }
@@ -592,7 +593,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .progress-meta {
   display:flex;
   justify-content:space-between;
-  font-size:11px;
+  font-size:12px;
   color:var(--muted);
   margin-bottom:6px
 }
@@ -649,7 +650,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .metric span {
-  font-size:10px;
+  font-size:12px;
   color:var(--muted)
 }
 
@@ -680,7 +681,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   justify-content:space-between;
   gap:20px;
   color:#777780;
-  font-size:11px;
+  font-size:12px;
   margin-top:26px
 }
 
@@ -712,7 +713,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .catalog-tools label {
-  font-size:11px;
+  font-size:12px;
   color:var(--muted)
 }
 
@@ -722,7 +723,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   color:var(--text);
   border-radius:8px;
   padding:7px;
-  font-size:11px
+  font-size:12px
 }
 
 .catalog-tools .quiet {
@@ -744,7 +745,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .track .match a {
   display:inline-block;
   color:#c2b5ff;
-  font-size:10px;
+  font-size:12px;
   text-decoration:none;
   margin-top:3px
 }
@@ -761,7 +762,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   color:var(--text);
   border-radius:8px;
   padding:6px 7px;
-  font-size:10px
+  font-size:12px
 }
 
 .track-search {
@@ -769,7 +770,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background:none;
   color:var(--purple);
   padding:1px 0 5px;
-  font-size:10px;
+  font-size:12px;
   text-decoration:underline;
   text-underline-offset:3px
 }
@@ -876,7 +877,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .step-num {
     width:22px;
     height:22px;
-    font-size:11px
+    font-size:12px
   }
 
   .step:not(:last-child):after {
@@ -975,11 +976,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   }
 
   .track-artist {
-    font-size:11px
+    font-size:12px
   }
 
   .match select {
-    font-size:11px;
+    font-size:12px;
     padding:6px 4px
   }
 
@@ -1114,7 +1115,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .track-tools label {
-  font-size:11px;
+  font-size:12px;
   color:var(--muted)
 }
 
@@ -1141,7 +1142,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .extension-help {
   margin-top:8px;
   color:var(--muted);
-  font-size:11px
+  font-size:12px
 }
 
 .extension-help summary {
@@ -1174,7 +1175,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   border-radius:11px;
   background:#f28f8f0b;
   color:#f0d0d0;
-  font-size:11px
+  font-size:12px
 }
 
 .transfer-job-warning.show {
@@ -1391,9 +1392,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .source-progress::-webkit-progress-value { border-radius:999px; background:var(--green) }
 .source-retry { border-color:#b7f36b66; color:var(--text); background:#b7f36b0a }
 .source-retry[hidden],.source-progress[hidden] { display:none }
-.source-collections { margin-top:3px; color:var(--muted); font-size:11px; line-height:1.45 }
+.source-collections { margin-top:3px; color:var(--muted); font-size:12px; line-height:1.45 }
 .track-filters { display:flex; align-items:center; gap:12px; flex-wrap:wrap; width:100% }
-.track-filters label { display:grid; gap:4px; color:var(--muted); font-size:11px }
+.track-filters label { display:grid; gap:4px; color:var(--muted); font-size:12px }
 .track-filters select { min-width:150px; max-width:100%; background:var(--control-bg); border:1px solid var(--control-border); color:var(--text); border-radius:8px; padding:7px 9px; font:inherit }
 .track-bulk { margin-left:auto }
 .track-pages { width:100% }
@@ -1418,4 +1419,161 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .track-filters label { min-width:calc(50% - 4px); flex:1 }
   .track-filters select { min-width:0; width:100% }
   .track-bulk { width:100%; margin:0; text-align:left }
+}
+
+
+/* Product-grade UX/UI polish (v0.17.0) */
+.count,.metric b,.check-row span:last-child,.source-collections,#trackPageStatus,#selectedCount,.step-num {
+  font-variant-numeric:tabular-nums
+}
+
+.quiet,.extension-status,.transfer-job-warning p,.privacy {
+  font-size:12.5px;
+  line-height:1.5
+}
+
+@media(min-width:961px) {
+  .side-col {
+    position:sticky;
+    top:20px
+  }
+}
+
+.source {
+  display:flex;
+  flex-direction:column;
+  transition:border-color .18s ease,background .18s ease,transform .18s ease,box-shadow .18s ease
+}
+
+.source:hover {
+  border-color:#ffffff33;
+  background:#ffffff06;
+  transform:translateY(-1px)
+}
+
+.source.selected {
+  box-shadow:0 0 0 1px #b7f36b44,0 8px 24px #00000028
+}
+
+.source .connect {
+  margin-top:auto;
+  padding-top:8px;
+  padding-bottom:8px;
+  min-height:36px;
+  transition:border-color .15s ease,background .15s ease,color .15s ease
+}
+
+.source .source-retry {
+  margin-top:6px;
+  min-height:34px;
+  transition:border-color .15s ease,background .15s ease
+}
+
+.source-collections {
+  margin-top:8px;
+  margin-bottom:10px;
+  font-size:12px;
+  line-height:1.4
+}
+
+.source-progress {
+  width:100%;
+  height:5px;
+  margin-top:8px;
+  border-radius:999px;
+  overflow:hidden;
+  accent-color:var(--green)
+}
+
+.secondary,.linkbtn,.theme-toggle {
+  transition:background .15s ease,border-color .15s ease,color .15s ease,transform .15s ease
+}
+
+.secondary:active:not(:disabled),.primary:active:not(:disabled),.connect:active:not(:disabled) {
+  transform:translateY(0) scale(.99)
+}
+
+.track {
+  border-radius:10px;
+  padding:12px 10px;
+  margin:0 -10px;
+  transition:background .15s ease
+}
+
+.track:hover {
+  background:#ffffff05
+}
+
+.track-text-filter {
+  min-width:190px;
+  flex:1 1 200px;
+  min-height:36px;
+  background:var(--control-bg);
+  border:1px solid var(--control-border);
+  color:var(--text);
+  border-radius:9px;
+  padding:6px 11px;
+  font-size:12.5px;
+  transition:border-color .15s ease,box-shadow .15s ease
+}
+
+.track-text-filter::placeholder {
+  color:var(--muted)
+}
+
+.track-text-filter:focus {
+  border-color:var(--green)
+}
+
+.card.drag-over {
+  border-color:var(--green);
+  border-style:dashed;
+  background:linear-gradient(160deg,#20261b,#181c16);
+  box-shadow:0 0 0 3px #b7f36b24
+}
+
+.step,.step-num {
+  transition:color .2s ease,background .2s ease,border-color .2s ease
+}
+
+:root[data-theme="light"] .source:hover {
+  border-color:#00000028;
+  background:#00000005
+}
+
+:root[data-theme="light"] .source.selected {
+  box-shadow:0 0 0 1px #4f7b1b55,0 6px 20px #00000010
+}
+
+:root[data-theme="light"] .track:hover {
+  background:#00000005
+}
+
+:root[data-theme="light"] .track-text-filter {
+  background:#ffffff;
+  border-color:#d4d6de;
+  color:#14161c
+}
+
+:root[data-theme="light"] .card.drag-over {
+  background:#f2fae8;
+  border-color:#4f7b1b
+}
+
+@media(max-width:580px) {
+  .track {
+    margin:0;
+    padding:12px 6px
+  }
+  .track-text-filter {
+    width:100%;
+    min-width:0
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  .source,.track,.secondary,.primary,.connect,.source-retry,.step,.step-num,.linkbtn,.theme-toggle {
+    transition:none;
+    transform:none
+  }
 }

@@ -8,7 +8,7 @@ const LIBRARY_AUTO_REFRESH_AFTER_MS = 6 * 60 * 60 * 1000;
 let providerStateMutationQueue = Promise.resolve();
 let zvukStateMutationQueue = Promise.resolve();
 const SERIALIZED_STATE_MESSAGE_TYPES = new Set([
-  'music-importer:get-all-libraries', 'music-importer:get-library', 'music-importer:clear-library-snapshots',
+  'music-importer:get-all-libraries', 'music-importer:refresh-all-from-popup', 'music-importer:get-library', 'music-importer:clear-library-snapshots',
   'zvuk:state', 'zvuk:start-library', 'zvuk:start', 'zvuk:stop', 'zvuk:clear', 'zvuk:run-playlists',
   'zvuk:favorite-page', 'zvuk:favorites-scroll-end', 'zvuk:favorites-scroll-stall', 'zvuk:collection-count',
   'zvuk:scan-progress', 'zvuk:playlist-list-page', 'zvuk:playlist-metadata', 'zvuk:playlist-track-page',
@@ -26,6 +26,7 @@ const APP_ORIGINS = new Set([
   'https://basil-as.github.io',
 ]);
 const extensionAppUrl = chrome.runtime.getURL?.('app/index.html') || '';
+const extensionPopupUrl = chrome.runtime.getURL?.('popup.html') || '';
 const extensionAppPorts = new Set();
 const pendingProgressAcks = new Map();
 let providerBridgeRepairTask = null;
@@ -407,15 +408,21 @@ async function readProviderState() {
 }
 
 function isConfirmedFavoritesPartial(payload, provider) {
-  if (provider !== 'yandex-music' || payload?.service !== provider || payload?.partialScope !== 'favorites'
+  if (!['yandex-music', 'spotify', 'apple-music', 'zvuk'].includes(provider)
+    || payload?.service !== provider || payload?.partialScope !== 'favorites'
     || payload?.collection?.type !== 'library' || payload?.completeness?.confirmed !== false
     || payload?.completeness?.favoritesConfirmed !== true || !Array.isArray(payload?.tracks)
-    || !Number.isSafeInteger(payload?.completeness?.favoritesRevision) || payload.completeness.favoritesRevision < 0
     || payload.completeness.favoritesCount !== payload.tracks.length || !Array.isArray(payload.playlists)
     || payload.playlists.length !== 0) return false;
+  if (provider === 'yandex-music') {
+    if (!Number.isSafeInteger(payload?.completeness?.favoritesRevision) || payload.completeness.favoritesRevision < 0) return false;
+  }
   const ids = payload.tracks.map((track) => String(track?.id || track?.providerId || ''));
-  return ids.every(Boolean) && new Set(ids).size === ids.length
-    && payload.tracks.every((track, index) => track.position === index);
+  if (!ids.every(Boolean) || new Set(ids).size !== ids.length) return false;
+  if (provider === 'yandex-music') {
+    return payload.tracks.every((track, index) => track.position === index);
+  }
+  return true;
 }
 
 async function writeProviderState(state) {
@@ -667,10 +674,34 @@ async function requestProviderLibrary(provider, refresh) {
   return { error: `Сбор ${provider} не запускался. Повторите импорт из расширения.`, partialPayload: lastGoodPartial };
 }
 
+function zvukFavoritesPartial(payload) {
+  if (!payload || payload.completeness?.confirmed === true || payload.completeness?.favoritesConfirmed !== true) return null;
+  if (!Array.isArray(payload.tracks) || payload.tracks.length !== payload.completeness?.favoritesCount) return null;
+  return {
+    schemaVersion: 1,
+    service: 'zvuk',
+    collection: { type: 'library', name: 'Только лайки' },
+    partialScope: 'favorites',
+    completeness: {
+      confirmed: false,
+      favoritesConfirmed: true,
+      favoritesCount: payload.tracks.length,
+      catalogConfirmed: false,
+      playlistItemsConfirmed: false,
+      playlistItemsTotal: null,
+      albumsConfirmed: false,
+      albumsCount: null,
+    },
+    tracks: payload.tracks.map((track) => ({ ...track, collectionType: 'favorites' })),
+    playlists: [],
+  };
+}
+
 async function requestZvukLibrary(refresh) {
   const state = await readState();
   const payload = createLibraryPayload(state);
   const lastGoodSnapshot = payload.completeness.confirmed ? payload : state.previousCompleteSnapshot;
+  const lastGoodPartial = lastGoodSnapshot?.completeness?.confirmed === true ? null : zvukFavoritesPartial(payload);
   if (payload.completeness.confirmed && !refresh) {
     const stale = snapshotIsStale(payload, state.scan?.finishedAt);
     return { payload, stale, cached: true, cachedAt: payload.snapshotCachedAt || state.scan?.finishedAt || null,
@@ -685,13 +716,14 @@ async function requestZvukLibrary(refresh) {
       state.error = state.scan.error;
       await writeState(state);
       if (lastGoodSnapshot?.completeness?.confirmed === true) return { payload: lastGoodSnapshot, cached: true, stale: true, message: state.scan.error };
-      return { error: state.scan.error, status: 'failed' };
+      return { error: state.scan.error, status: 'failed', partialPayload: lastGoodPartial };
     }
     return {
       pending: true,
       progress: state.scan.message || `Сбер.Звук: ${state.scan.phase || 'сбор библиотеки'}.`,
       phase: state.scan.phase || 'reading',
       payload: state.previousCompleteSnapshot || null,
+      partialPayload: lastGoodPartial,
       cached: Boolean(state.previousCompleteSnapshot),
       stale: Boolean(state.previousCompleteSnapshot),
     };
@@ -699,18 +731,18 @@ async function requestZvukLibrary(refresh) {
   if (!refresh && lastGoodSnapshot?.completeness?.confirmed === true) {
     return { payload: lastGoodSnapshot, cached: true, stale: true, message: state.scan?.error || 'Сохранён последний полный снимок Сбер.Звука.' };
   }
-  if (!refresh) return { error: state.error || 'Сбор библиотеки Сбер.Звука не запускался.', status: state.error ? 'failed' : 'unavailable' };
+  if (!refresh) return { error: state.error || 'Сбор библиотеки Сбер.Звука не запускался.', status: state.error ? 'failed' : 'unavailable', partialPayload: lastGoodPartial };
   let tabs = await chrome.tabs.query({ url: ['https://zvuk.com/favorites*', 'https://zvuk.com/collection*', 'https://zvuk.com/playlist/*'] });
   if (!tabs.length) tabs = await chrome.tabs.query({ url: 'https://zvuk.com/*' });
   const tab = tabs.sort((left, right) => Number(right.lastAccessed || 0) - Number(left.lastAccessed || 0))[0];
   if (!tab?.id) {
     if (lastGoodSnapshot?.completeness?.confirmed === true) return { payload: lastGoodSnapshot, cached: true, stale: true, message: 'Откройте Сбер.Звук, чтобы обновить сохранённый снимок.' };
-    return { error: 'Откройте Сбер.Звук в Chrome и войдите в аккаунт.' };
+    return { error: 'Откройте Сбер.Звук в Chrome и войдите в аккаунт.', partialPayload: lastGoodPartial };
   }
   const result = await startAccountScan(tab.id, { forceRefresh: true });
   if (!result?.ok) {
     if (lastGoodSnapshot?.completeness?.confirmed === true) return { payload: lastGoodSnapshot, cached: true, stale: true, message: result?.error || 'Не удалось обновить Сбер.Звук; сохранён последний полный снимок.' };
-    return { error: result?.error || 'Не удалось запустить сбор библиотеки Сбер.Звука.', status: 'failed' };
+    return { error: result?.error || 'Не удалось запустить сбор библиотеки Сбер.Звука.', status: 'failed', partialPayload: lastGoodPartial };
   }
   return {
     pending: true,
@@ -1136,6 +1168,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    // The settings popup may request a read-only refresh, not snapshots or write commands.
+    if (message?.type === 'music-importer:refresh-all-from-popup') {
+      if (!extensionPopupUrl || sender.id !== chrome.runtime.id || sender.url !== extensionPopupUrl) {
+        sendResponse({ ok: false, error: 'Команда доступна только странице расширения.' });
+        return;
+      }
+      try {
+        await requestAllLibraries(true);
+        sendResponse({ ok: true });
+      } catch {
+        sendResponse({ ok: false, error: 'Не удалось запустить обновление библиотек.' });
+      }
+      return;
+    }
+
     if (message?.type === 'music-importer:get-all-libraries') {
       if (!isAppSender(sender)) {
         sendResponse({ error: 'Команда доступна только локальному приложению.' });
@@ -1192,12 +1239,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } else if (message.type.endsWith(':favorites-snapshot')) {
           const payload = message.payload;
           if (!isConfirmedFavoritesPartial(payload, provider)) {
-            state.scans[provider] = { status: 'failed', message: 'Яндекс Музыка не подтвердила полноту лайков.', updatedAt: new Date().toISOString() };
+            state.scans[provider] = { status: 'failed', message: `${provider} не подтвердил полноту лайков.`, updatedAt: new Date().toISOString() };
           } else {
             state.partialSnapshots[provider] = { ...payload, snapshotCachedAt: new Date().toISOString() };
           }
         } else {
           const payload = message.payload;
+          const rawPlaylists = Array.isArray(payload?.playlists) ? payload.playlists : null;
+          const isValidCompletePlaylist = (playlist) => playlist?.complete === true && Array.isArray(playlist.tracks)
+            && playlist.trackCount === playlist.tracks.length
+            && playlist.tracks.every((track, position) => String(track.id || track.providerId || '') !== ''
+              && (track.position === undefined || track.position === position));
+          const isExplicitSkippedPlaylist = (playlist) => playlist?.complete === false && Array.isArray(playlist.tracks)
+            && playlist.tracks.length === 0 && typeof playlist.error === 'string' && playlist.error.trim().length > 0;
+          const completePlaylists = rawPlaylists ? rawPlaylists.filter(isValidCompletePlaylist) : [];
+          const skippedPlaylists = rawPlaylists ? rawPlaylists.filter(isExplicitSkippedPlaylist) : [];
+          const allPlaylistsAccountedFor = rawPlaylists !== null
+            && (completePlaylists.length + skippedPlaylists.length === rawPlaylists.length)
+            && (skippedPlaylists.length === 0
+              ? payload?.completeness?.playlistItemsConfirmed === true
+              : (payload?.completeness?.skippedPlaylistsCount === skippedPlaylists.length && completePlaylists.length > 0));
           const valid = payload?.service === provider
             && payload?.collection?.type === 'library'
             && payload?.completeness?.confirmed === true
@@ -1205,25 +1266,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             && payload?.completeness?.catalogConfirmed === true
             && (provider !== 'apple-music' || payload?.completeness?.librarySongsConfirmed === true)
             && (provider !== 'yandex-music' || payload?.completeness?.playlistCatalogKindsConfirmed === true)
-            && payload?.completeness?.playlistItemsConfirmed === true
+            && allPlaylistsAccountedFor
             && Array.isArray(payload?.tracks)
             && payload?.completeness?.favoritesCount === payload.tracks.length
-            && Array.isArray(payload?.playlists)
-            && payload?.completeness?.playlistItemsTotal === payload.playlists.length
-            && payload.playlists.every((playlist) => playlist.complete === true && Array.isArray(playlist.tracks)
-              && playlist.trackCount === playlist.tracks.length
-              && playlist.tracks.every((track, position) => String(track.id || track.providerId || '') !== ''
-                && (track.position === undefined || track.position === position)));
+            && payload?.completeness?.playlistItemsTotal === completePlaylists.length;
           if (!valid) {
             state.scans[provider] = { status: 'failed', message: `${provider} не подтвердил полноту каталога, лайков и плейлистов.`, updatedAt: new Date().toISOString() };
           } else {
             const snapshotCachedAt = new Date().toISOString();
-            const stored = { ...withVerifiedAlbumsClaim(payload), snapshotCachedAt };
+            const normalizedPayload = skippedPlaylists.length
+              ? {
+                ...payload,
+                playlists: completePlaylists,
+                skippedPlaylists: skippedPlaylists.map((playlist) => ({
+                  id: String(playlist.id || ''),
+                  title: String(playlist.title || playlist.name || 'Плейлист'),
+                  error: String(playlist.error).slice(0, 300),
+                })),
+                completeness: {
+                  ...payload.completeness,
+                  playlistItemsConfirmed: true,
+                  playlistItemsTotal: completePlaylists.length,
+                  skippedPlaylistsCount: skippedPlaylists.length,
+                },
+              }
+              : payload;
+            const stored = { ...withVerifiedAlbumsClaim(normalizedPayload), snapshotCachedAt };
             state.snapshots[provider] = stored;
             delete state.partialSnapshots[provider];
             delete state.previousSnapshots[provider];
             const albums = albumsFromPayload(stored);
-            state.scans[provider] = { status: 'complete', message: `Собрано ${payload.tracks.length} лайков, ${payload.playlists.length} плейлистов${albums.confirmed ? ` и ${albums.items.length} альбомов` : ''}.`, updatedAt: snapshotCachedAt, snapshotCachedAt };
+            const skippedNote = skippedPlaylists.length ? ` (пропущено ${skippedPlaylists.length} с ошибкой)` : '';
+            state.scans[provider] = {
+              status: 'complete',
+              message: `Собрано ${stored.tracks.length} лайков, ${stored.playlists.length} плейлистов${skippedNote}${albums.confirmed ? ` и ${albums.items.length} альбомов` : ''}.`,
+              updatedAt: snapshotCachedAt,
+              snapshotCachedAt,
+            };
           }
         }
       });

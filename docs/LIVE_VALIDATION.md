@@ -1,10 +1,7 @@
-# Live integration validation
+# Проверка интеграций
 
-Use this procedure when checking a provider integration against a real, authorized session.
+Проверки на fixtures воспроизводимы и не используют персональные данные. Запускайте `node --test tests/*.test.js`.
 
-- Use the provider's documented read-only operations and the user's existing authenticated browser session.
-- Record only the provider, operation, aggregate outcome, and reproducible application version.
-- Do not record account identifiers, browser profile details, local paths, IP addresses, process IDs, tokens, cookies, or raw diagnostic logs.
-- Keep fixtures and test credentials synthetic; do not transfer a user's session into CI.
-- Distinguish a successful read from a complete catalog, search, or transfer capability.
-- Keep any private operational notes outside the repository.
+Для отдельной live-проверки создайте тестовую коллекцию, состоящую из минимального числа записей. Убедитесь, что чтение каждого раздела завершилось полностью, проверьте точность сопоставления, повтор и порядок позиций. Перед записью просмотрите план, подтвердите его самостоятельно и сравните результат в целевом сервисе. Не считайте ответ HTTP или успешное чтение доказательством завершённого переноса.
+
+В открытых материалах фиксируйте версию приложения, тип операции, критерий и агрегированный статус; не публикуйте данные аккаунтов, персональные результаты, значения авторизации, локальные журналы или инфраструктурные сведения. Используйте синтетические данные для воспроизведения ошибки.

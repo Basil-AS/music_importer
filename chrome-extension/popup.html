@@ -5,40 +5,48 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Music Importer</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="popup-status.js" defer></script>
   <script src="popup.js" defer></script>
 </head>
 <body>
   <main>
-    <header><span class="logo">♫</span><div><strong>Music Importer</strong><small>Подключение аккаунтов</small></div></header>
-    <section class="connections" aria-live="polite">
-      <div class="connection" data-provider="apple-music"><div class="connection-title"><img src="app/assets/providers/apple-music.png" alt=""><b>Apple Music</b></div><span id="appleStatus">Проверяем вкладку…</span></div>
-      <div class="connection" data-provider="spotify"><div class="connection-title"><img src="app/assets/providers/spotify.png" alt=""><b>Spotify</b></div><span id="spotifyStatus">Проверяем вкладку…</span></div>
-      <div class="connection" data-provider="yandex-music"><div class="connection-title"><img src="app/assets/providers/yandex-music.png" alt=""><b>Яндекс.Музыка</b></div><span id="yandexStatus">Проверяем вкладку…</span></div>
-      <div class="connection" data-provider="zvuk"><div class="connection-title"><img src="app/assets/providers/zvuk.png" alt=""><b>Сбер.Звук</b></div><span id="zvukStatus">Проверяем вкладку…</span></div>
+    <header>
+      <span class="logo" aria-hidden="true">♫</span>
+      <div class="brand-meta">
+        <strong>Music Importer <span class="version-badge" id="extVersion"></span></strong>
+        <small>Локальный коннектор аккаунтов</small>
+      </div>
+    </header>
+    <section class="connections" aria-live="polite" aria-label="Статус музыкальных сервисов">
+      <button type="button" class="connection" data-provider="apple-music"><div class="connection-title"><img src="app/assets/providers/apple-music.png" alt=""><b>Apple Music</b></div><span id="appleStatus">Проверяем…</span></button>
+      <button type="button" class="connection" data-provider="spotify"><div class="connection-title"><img src="app/assets/providers/spotify.png" alt=""><b>Spotify</b></div><span id="spotifyStatus">Проверяем…</span></button>
+      <button type="button" class="connection" data-provider="yandex-music"><div class="connection-title"><img src="app/assets/providers/yandex-music.png" alt=""><b>Яндекс.Музыка</b></div><span id="yandexStatus">Проверяем…</span></button>
+      <button type="button" class="connection" data-provider="zvuk"><div class="connection-title"><img src="app/assets/providers/zvuk.png" alt=""><b>Сбер.Звук</b></div><span id="zvukStatus">Проверяем…</span></button>
     </section>
     <section class="app-connection" aria-live="polite">
       <b id="appConnectionStatus">Проверяем приложение…</b>
-      <span id="appConnectionHelp">Откройте Music Importer на этом компьютере.</span>
-      <button id="connectAppBtn" hidden>Разрешить доступ и подключить</button>
-      <button id="openAppBtn">Открыть Music Importer</button>
+      <span id="appConnectionHelp">Нажмите «Открыть Music Importer», чтобы запустить встроенное приложение.</span>
+      <button type="button" id="connectAppBtn" hidden>Разрешить доступ и подключить</button>
+      <button type="button" class="primary" id="openAppBtn">Открыть Music Importer</button>
+      <button type="button" id="refreshAllBtn">Обновить все библиотеки</button>
     </section>
     <details class="zvuk-tools">
       <summary>Экспорт библиотеки Сбер.Звука в JSON</summary>
-    <section class="status" aria-live="polite">
-      <div class="metric"><b id="trackCount">0</b><span>уникальных треков</span></div>
-      <div class="metric"><b id="playlistCount">0</b><span>плейлистов найдено</span></div>
-      <p id="completeness">Откройте <b>zvuk.com/favorites</b>.</p>
-    </section>
-    <div class="actions">
-      <button class="primary" id="startBtn">Собрать библиотеку целиком</button>
-      <button id="runPlaylistsBtn" disabled>Собрать треки всех плейлистов</button>
-      <button id="stopBtn">Остановить</button>
-      <button id="exportLibraryBtn" disabled>Скачать лайки и плейлисты одним файлом</button>
-      <button id="exportFavoritesBtn" disabled>Скачать избранное JSON</button>
-      <button id="exportPlaylistsBtn" disabled>Скачать плейлисты JSON</button>
-      <button class="danger" id="clearBtn" disabled>Очистить локальные данные</button>
-    </div>
-    <p class="error" id="error" hidden></p>
+      <section class="status" aria-live="polite">
+        <div class="metric"><b id="trackCount">0</b><span>уникальных треков</span></div>
+        <div class="metric"><b id="playlistCount">0</b><span>плейлистов найдено</span></div>
+        <p id="completeness">Откройте <b>zvuk.com/favorites</b>.</p>
+      </section>
+      <div class="actions">
+        <button type="button" class="primary" id="startBtn">Собрать библиотеку целиком</button>
+        <button type="button" id="runPlaylistsBtn" disabled>Собрать треки всех плейлистов</button>
+        <button type="button" id="stopBtn">Остановить</button>
+        <button type="button" id="exportLibraryBtn" disabled>Скачать лайки и плейлисты одним файлом</button>
+        <button type="button" id="exportFavoritesBtn" disabled>Скачать избранное JSON</button>
+        <button type="button" id="exportPlaylistsBtn" disabled>Скачать плейлисты JSON</button>
+        <button type="button" class="danger" id="clearBtn" disabled>Очистить локальные данные</button>
+      </div>
+      <p class="error" id="error" hidden></p>
     </details>
   </main>
 </body>

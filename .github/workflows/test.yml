@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - 'feature/**'
+      - 'release/**'
       - develop
       - master
   pull_request:
-    branches: [develop]
+    branches: [develop, master]
 
 permissions:
   contents: read
@@ -18,9 +19,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Check JavaScript syntax
         run: |
-          for file in demo/*.js chrome-extension/*.js tests/*.js; do
+          set -e
+          for file in demo/*.js chrome-extension/*.js tests/*.js tests/helpers/*.js scripts/*.mjs; do
             node --check "$file"
           done
       - name: Validate extension manifest
@@ -29,15 +35,12 @@ jobs:
         run: node scripts/build-extension-app.mjs --check
       - name: Run fixtures
         run: node --test tests/*.test.js
-      - name: Package macOS first-run helper
+      - name: Build and verify install archives
         run: |
-          mkdir -p distribution
-          cp -R chrome-extension distribution/chrome-extension
-          cp INSTALL-MACOS.command distribution/INSTALL-MACOS.command
-          mkdir -p edge-store-package
-          cp -R chrome-extension/. edge-store-package/
-          (cd edge-store-package && zip -qr ../distribution/music-importer-edge-addons.zip .)
-          rm -rf edge-store-package
+          bash scripts/package-extension.sh
+          mkdir -p distribution/chrome-extension
+          cp -R chrome-extension/. distribution/chrome-extension/
+          cp INSTALL-MACOS.command distribution/
       - name: Upload installable extension package
         uses: actions/upload-artifact@v4
         with:
@@ -45,3 +48,84 @@ jobs:
           path: distribution/
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: music-importer-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: music-importer-chrome-extension
+          path: distribution
+      - name: Publish verified versioned prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./chrome-extension/manifest.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          (cd distribution && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; existing artifacts are immutable."
+          else
+            # An existing tag must never be repointed to another commit.
+            if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
+              test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+            fi
+            gh release create "$tag" \
+              "distribution/music-importer-$version.zip" \
+              "distribution/music-importer-$version-macos.zip" \
+              distribution/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" --title "Music Importer $version" \
+              --notes-file CHANGELOG.md --prerelease
+          fi
+      - name: Safely retire integrated legacy branches
+        # One-time migration: only explicitly inventoried legacy feature branches.
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./chrome-extension/manifest.json').version")"
+          [[ "$version" == "0.17.1" ]] || exit 0
+          branches=(
+            codex/document-ci-pass
+            codex/provider-progress-polling
+            feature/apple-favorite-status-extension
+            feature/detailed-provider-progress
+            feature/interactive-importer-mvp
+            feature/live-account-read-validation
+            feature/live-provider-scan-recovery
+            feature/music-service-api-research
+            feature/per-provider-only-progress
+            feature/privacy-documentation
+            feature/provider-scan-failure-diagnostics
+            feature/provider-specific-scan-progress
+            feature/trim-ui-copy
+            feature/zvuk-collection-response-shape
+            feature/zvuk-page2-error-retry-exhaustion
+            feature/zvuk-passive-csp-noise
+          )
+          for branch in "${branches[@]}"; do
+            ref="refs/heads/$branch"
+            line="$(git ls-remote --heads origin "$ref")"
+            if [[ -z "$line" ]]; then continue; fi
+            sha="${line%%$'\t'*}"
+            git fetch --no-tags origin "$ref"
+            if [[ "$(git rev-parse FETCH_HEAD)" != "$sha" ]] || ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+              echo "Retained $branch: ref moved or not fully integrated."
+              continue
+            fi
+            # The lease rejects changes made after the snapshot/ancestry check.
+            git push --force-with-lease="$ref:$sha" origin ":$ref"
+          done

@@ -46,6 +46,7 @@
           <div class="catalog-tools"><label for="storefront">Регион Apple</label><select id="storefront" aria-label="Страна каталога Apple"><option value="AE">ОАЭ</option><option value="US">США</option><option value="GB">Великобритания</option><option value="CA">Канада</option><option value="AU">Австралия</option></select><button class="secondary" type="button" id="searchBtn" disabled>Найти совпадения</button><button class="secondary" type="button" id="cancelSearchBtn" hidden>Остановить поиск</button><span class="quiet" id="searchStatus" aria-live="polite">Поиск не запускался</span></div>
           <div class="track-tools" id="trackTools" hidden>
             <div class="track-filters">
+              <input id="trackTextFilter" name="trackTextFilter" class="track-text-filter" type="search" placeholder="Фильтр по названию, артисту, альбому…" aria-label="Поиск по загруженным трекам">
               <label>Статус<select id="trackStatusFilter" aria-label="Фильтр по статусу"><option value="all">Все треки</option><option value="review">Нужна проверка</option><option value="matched">Есть совпадение</option><option value="missing">Не найдено</option><option value="excluded">Исключено</option></select></label>
               <label>Порядок<select id="trackSort" aria-label="Сортировка треков"><option value="source">Как в источнике</option><option value="title">По названию</option><option value="artist">По исполнителю</option><option value="confidence">Сначала уверенные</option></select></label>
               <button class="linkbtn track-bulk" id="selectVisibleMatches" type="button">Выбрать совпадения на странице</button>
@@ -77,7 +78,7 @@
         <section class="card side-card privacy"><div class="privacy-icon" aria-hidden="true">◈</div><h2>Данные</h2><p id="matchCacheStatus" class="quiet" role="status" aria-live="polite"></p><button id="clearMatchCache" class="linkbtn" type="button">Очистить поиск</button><p id="libraryStorageEstimate" class="quiet" role="status" aria-live="polite"></p><button id="clearLibrarySnapshots" class="linkbtn" type="button" disabled>Удалить снимки</button><p class="quiet"><a href="privacy.html">Приватность</a></p></section>
       </aside>
     </main>
-    <footer class="footer"><a href="https://github.com/Basil-AS/music_importer/blob/master/README.md">Код и документация</a></footer>
+    <footer class="footer"><a href="https://github.com/Basil-AS/music_importer" target="_blank" rel="noopener noreferrer">Код и документация</a></footer>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

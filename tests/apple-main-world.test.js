@@ -175,18 +175,31 @@ test('Apple reader rejects a playlist catalog with duplicate resource IDs', asyn
   assert.ok(!page.messages.some((message) => message.type === 'library-snapshot'));
 });
 
-test('Apple source reader refuses to confirm favorites when membership is missing on a library song', async () => {
+test('Apple source reader treats omitted inFavorites as non-favorite and records unclassifiedFavoritesCount', async () => {
   const page = makePage({
     '/v1/me/library/songs?limit=100&extend=inFavorites': {
-      meta: { total: 1 }, next: null,
-      data: [{ id: 'song-without-membership', attributes: { name: 'Song', artistName: 'Artist' } }],
+      meta: { total: 2 }, next: null,
+      data: [
+        { id: 'song-favorited', attributes: { name: 'Liked', artistName: 'Artist', inFavorites: true } },
+        { id: 'song-without-membership', attributes: { name: 'Song', artistName: 'Artist' } },
+      ],
     },
-    '/v1/me/library/playlists?limit=100': { meta: { total: 0 }, next: null, data: [] },
+    '/v1/me/library/playlists?limit=100': {
+      meta: { total: 1 }, next: null,
+      data: [{ id: 'p.empty', attributes: { name: 'Empty Playlist' } }],
+    },
+    // Apple Music API returns HTTP 404 on /tracks for an empty playlist (no fixture -> 404).
   });
   await page.scan();
-  const error = page.messages.find((message) => message.type === 'scan-error');
-  assert.match(error?.error || '', /не сообщил статус избранного/);
-  assert.ok(!page.messages.some((message) => message.type === 'library-snapshot'));
+  const snapshot = page.messages.find((message) => message.type === 'library-snapshot')?.payload;
+  assert.ok(snapshot);
+  assert.equal(snapshot.completeness.confirmed, true);
+  assert.equal(snapshot.completeness.unclassifiedFavoritesCount, 1);
+  assert.equal(snapshot.tracks.length, 1);
+  assert.equal(snapshot.tracks[0].id, 'song-favorited');
+  assert.equal(snapshot.playlists.length, 1);
+  assert.equal(snapshot.playlists[0].trackCount, 0);
+  assert.equal(snapshot.playlists[0].tracks.length, 0);
 });
 
 test('Apple source reader follows more than 10,000 pages without an artificial item cap', async () => {

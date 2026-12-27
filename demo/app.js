@@ -234,9 +234,14 @@
   function filteredTrackEntries() {
     const filter = $('#trackStatusFilter').value || 'all';
     const sort = $('#trackSort').value || 'source';
+    const query = String($('#trackTextFilter')?.value || '').trim().toLowerCase();
     const needsReview = (track) => track.searchError || track.metadataComplete === false
       || (track.searched && !track.match && !track.userExcluded);
     const rows = state.tracks.map((track, index) => ({ track, index })).filter(({ track }) => {
+      if (query) {
+        const haystack = `${track.title || ''} ${track.artist || ''} ${track.album || ''} ${track.sourceCollectionName || ''}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
       if (filter === 'review') return needsReview(track);
       if (filter === 'matched') return Boolean(track.match) && !track.userExcluded;
       if (filter === 'missing') return track.searched && !track.matches.length && !track.searchError;
@@ -305,14 +310,14 @@
       const badgeClass = track.searchError ? 'error' : track.match ? '' : !track.userExcluded && track.searched && track.matches.length ? 'review' : 'pending';
       const targetName = ({ 'apple-music': 'Apple Music', 'yandex-music': 'Яндекс.Музыка', spotify: 'Spotify', zvuk: 'Сбер.Звук' })[state.targetProvider] || state.targetProvider;
       const options = track.matches.map((match) => `<option value="${escapeHTML(match.trackId)}" ${String(track.match?.trackId || '') === String(match.trackId) ? 'selected' : ''}>${escapeHTML(match.artistName)} — ${escapeHTML(match.trackName)}${match.collectionName ? ` · ${escapeHTML(match.collectionName)}` : ''}</option>`).join('');
-      const matchControl = `<input class="track-query" data-index="${index}" aria-label="Поисковый запрос для ${title}" value="${escapeHTML(track.query || `${track.title} ${track.artist}`)}" ${state.searching ? 'disabled' : ''}><button class="track-search" type="button" data-index="${index}" aria-label="Искать совпадение для ${title}" ${state.searching ? 'disabled' : ''}>Искать</button>${track.matches.length ? `<select class="track-match" data-index="${index}" aria-label="Совпадение ${targetName} для ${title}"><option value="">${track.match && track.autoMatched ? 'Автоматическое совпадение · изменить' : 'Выберите версию…'}</option>${options}</select>${track.match ? `<a href="${escapeHTML(track.match.trackViewUrl)}" target="_blank" rel="noopener noreferrer">Открыть в ${targetName} ↗</a><div class="confidence ${track.autoMatched ? '' : 'review'}">${track.accountLibraryMatch ? `Уже в библиотеке аккаунта · ${Math.round(track.matchConfidence * 100)}%` : track.cachedMatch ? `Из локального кэша · ${Math.round(track.matchConfidence * 100)}%` : track.autoMatched ? `Автосопоставление · ${Math.round(track.matchConfidence * 100)}%` : 'Выбрано вручную'}</div>` : '<div class="confidence review">Нужно проверить: неоднозначное совпадение</div>'}` : `<div class="quiet ${track.searchError ? 'search-error' : ''}">${track.searchError ? (track.errorMessage || 'Повторите поиск') : track.searched ? 'В каталоге ничего не найдено' : 'Результаты появятся здесь'}</div>`}`;
+      const matchControl = `<input id="track-query-${index}" name="track-query-${index}" class="track-query" data-index="${index}" aria-label="Поисковый запрос для ${title}" value="${escapeHTML(track.query || `${track.title} ${track.artist}`)}" ${state.searching ? 'disabled' : ''}><button class="track-search" type="button" data-index="${index}" aria-label="Искать совпадение для ${title}" ${state.searching ? 'disabled' : ''}>Искать</button>${track.matches.length ? `<select id="track-match-${index}" name="track-match-${index}" class="track-match" data-index="${index}" aria-label="Совпадение ${targetName} для ${title}"><option value="">${track.match && track.autoMatched ? 'Автоматическое совпадение · изменить' : 'Выберите версию…'}</option>${options}</select>${track.match ? `<a href="${escapeHTML(track.match.trackViewUrl)}" target="_blank" rel="noopener noreferrer">Открыть в ${targetName} ↗</a><div class="confidence ${track.autoMatched ? '' : 'review'}">${track.accountLibraryMatch ? `Уже в библиотеке аккаунта · ${Math.round(track.matchConfidence * 100)}%` : track.cachedMatch ? `Из локального кэша · ${Math.round(track.matchConfidence * 100)}%` : track.autoMatched ? `Автосопоставление · ${Math.round(track.matchConfidence * 100)}%` : 'Выбрано вручную'}</div>` : '<div class="confidence review">Нужно проверить: неоднозначное совпадение</div>'}` : `<div class="quiet ${track.searchError ? 'search-error' : ''}">${track.searchError ? (track.errorMessage || 'Повторите поиск') : track.searched ? 'В каталоге ничего не найдено' : 'Результаты появятся здесь'}</div>`}`;
       const collection = state.collectionType === 'library' ? `<div class="track-artist">${track.sourceCollectionType === 'favorites' ? 'Любимое' : escapeHTML(track.sourceCollectionName || 'Плейлист')}</div>` : '';
       const album = track.album || track.match?.collectionName || track.matches[0]?.collectionName || '';
       const duration = formatDuration(track.durationMs || track.match?.trackTimeMillis || track.matches[0]?.trackTimeMillis);
       const releaseYear = String(track.releaseDate || track.match?.releaseDate || '').match(/\b(19|20)\d{2}\b/)?.[0] || '';
       const artworkUrl = normalizeArtworkUrl(track.artworkUrl || track.match?.artworkUrl || track.matches.find((match) => match.artworkUrl)?.artworkUrl);
       const cover = artworkUrl ? `<img class="cover-image" src="${escapeHTML(artworkUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<span aria-hidden="true">♫</span>';
-      return `<div class="track" data-index="${index}"><div class="cover" aria-hidden="true">${cover}</div><div><div class="track-name">${title}</div><div class="track-artist">${artist}</div>${collection}${album ? `<div class="track-artist">${escapeHTML(album)}${releaseYear ? ` · ${releaseYear}` : ''}</div>` : ''}${duration ? `<div class="track-artist">${duration}</div>` : ''}</div><div class="match">${matchControl}</div><span class="badge ${badgeClass}">${status}</span><input class="include" type="checkbox" aria-label="Включить ${title}" data-index="${index}" ${track.selected && track.match ? 'checked' : ''} ${track.match ? '' : 'disabled'}></div>`;
+      return `<div class="track" data-index="${index}"><div class="cover" aria-hidden="true">${cover}</div><div><div class="track-name">${title}</div><div class="track-artist">${artist}</div>${collection}${album ? `<div class="track-artist">${escapeHTML(album)}${releaseYear ? ` · ${releaseYear}` : ''}</div>` : ''}${duration ? `<div class="track-artist">${duration}</div>` : ''}</div><div class="match">${matchControl}</div><span class="badge ${badgeClass}">${status}</span><input id="track-include-${index}" name="track-include-${index}" class="include" type="checkbox" aria-label="Включить ${title}" data-index="${index}" ${track.selected && track.match ? 'checked' : ''} ${track.match ? '' : 'disabled'}></div>`;
     }).join('');
 
     $$('.cover-image').forEach((image) => image.addEventListener('error', () => {
@@ -487,8 +492,12 @@
         const collectionParts = [`Лайки: ${snapshot.tracks?.length || 0}`];
         if (albumInfo?.confirmed) collectionParts.push(`Альбомы: ${albumInfo.rows.length}`);
         else if (albumInfo) collectionParts.push('Альбомы: не подтверждены');
-        collectionParts.push(`Плейлисты: ${snapshot.playlists?.length || 0}`);
+        const skippedPlaylists = Number(snapshot.completeness?.skippedPlaylistsCount) || 0;
+        collectionParts.push(`Плейлисты: ${snapshot.playlists?.length || 0}${skippedPlaylists ? ` (пропущено: ${skippedPlaylists})` : ''}`);
         collections.textContent = collectionParts.join(' · ');
+        collections.title = skippedPlaylists && Array.isArray(snapshot.skippedPlaylists)
+          ? `Пропущены с ошибкой: ${snapshot.skippedPlaylists.map((item) => item.title).filter(Boolean).slice(0, 10).join(', ')}`
+          : '';
         collections.hidden = false;
         if (scanning) {
           label.textContent = status.message || `Обновляем ${sourceLabels[provider]}…`;
@@ -1348,13 +1357,13 @@
       const badgeClass = album.searchError ? 'error' : album.match ? '' : !album.userExcluded && album.searched && album.matches.length ? 'review' : 'pending';
       const options = album.matches.map((match) => `<option value="${escapeHTML(candidateId(match))}" ${album.match && candidateId(album.match) === candidateId(match) ? 'selected' : ''}>${escapeHTML(albumLabel(match))}</option>`).join('');
       const control = album.matches.length
-        ? `<select class="album-match" data-album-index="${index}" aria-label="Совпадение ${escapeHTML(targetName)} для альбома ${title}"><option value="">${album.match && album.autoMatched ? 'Автоматическое совпадение · изменить' : 'Выберите издание…'}</option>${options}</select>${album.match ? `<div class="confidence ${album.autoMatched ? '' : 'review'}">${album.autoMatched ? `Автосопоставление · ${Math.round(album.matchConfidence * 100)}%` : 'Выбрано вручную'}</div>` : '<div class="confidence review">Нужно проверить: неоднозначное совпадение</div>'}`
+        ? `<select id="album-match-${index}" name="album-match-${index}" class="album-match" data-album-index="${index}" aria-label="Совпадение ${escapeHTML(targetName)} для альбома ${title}"><option value="">${album.match && album.autoMatched ? 'Автоматическое совпадение · изменить' : 'Выберите издание…'}</option>${options}</select>${album.match ? `<div class="confidence ${album.autoMatched ? '' : 'review'}">${album.autoMatched ? `Автосопоставление · ${Math.round(album.matchConfidence * 100)}%` : 'Выбрано вручную'}</div>` : '<div class="confidence review">Нужно проверить: неоднозначное совпадение</div>'}`
         : `<div class="quiet ${album.searchError ? 'search-error' : ''}">${album.searchError ? escapeHTML(album.errorMessage || 'Повторите поиск') : album.searched ? 'В каталоге ничего не найдено' : 'Результаты появятся здесь'}</div>`;
       const year = String(album.releaseDate || '').match(/\b(19|20)\d{2}\b/)?.[0] || '';
       const details = [album.trackCount ? `${album.trackCount} тр.` : '', year, album.upc ? `UPC ${album.upc}` : ''].filter(Boolean).map(escapeHTML).join(' · ');
       const artworkUrl = normalizeArtworkUrl(album.artworkUrl);
       const cover = artworkUrl ? `<img class="cover-image" src="${escapeHTML(artworkUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<span aria-hidden="true">◉</span>';
-      return `<div class="track album" data-album-index="${index}"><div class="cover" aria-hidden="true">${cover}</div><div><div class="track-name">${title}</div><div class="track-artist">${escapeHTML(album.artist)}</div>${details ? `<div class="track-artist">${details}</div>` : ''}</div><div class="match">${control}<button class="track-search album-search" type="button" data-album-index="${index}" aria-label="Искать совпадение для альбома ${title}" ${state.searching ? 'disabled' : ''}>Искать</button></div><span class="badge ${badgeClass}">${status}</span><input class="album-include" type="checkbox" aria-label="Включить альбом ${title}" data-album-index="${index}" ${album.selected && album.match ? 'checked' : ''} ${album.match ? '' : 'disabled'}></div>`;
+      return `<div class="track album" data-album-index="${index}"><div class="cover" aria-hidden="true">${cover}</div><div><div class="track-name">${title}</div><div class="track-artist">${escapeHTML(album.artist)}</div>${details ? `<div class="track-artist">${details}</div>` : ''}</div><div class="match">${control}<button class="track-search album-search" type="button" data-album-index="${index}" aria-label="Искать совпадение для альбома ${title}" ${state.searching ? 'disabled' : ''}>Искать</button></div><span class="badge ${badgeClass}">${status}</span><input id="album-include-${index}" name="album-include-${index}" class="album-include" type="checkbox" aria-label="Включить альбом ${title}" data-album-index="${index}" ${album.selected && album.match ? 'checked' : ''} ${album.match ? '' : 'disabled'}></div>`;
     }).join('');
     $$('#albumList .cover-image').forEach((image) => image.addEventListener('error', () => {
       const fallback = document.createElement('span');
@@ -1770,13 +1779,10 @@
   }));
 
   $('#loadBtn').addEventListener('click', () => loadTracks(demoTracks, 'Демо-данные', { provider: 'file' }));
-  $('#uploadFileBtn').addEventListener('click', () => {
-    if (!$('#uploadFileBtn').disabled) $('#fileInput').click();
-  });
-  $('#fileInput').addEventListener('change', async (event) => {
-    const file = event.target.files[0];
+  async function importUploadedFile(file) {
     if (!file) return;
     try {
+      if (!/\.(?:csv|json)$/i.test(file.name)) throw new Error('Выберите файл CSV или JSON');
       const text = (await file.text()).replace(/^\uFEFF/, '');
       let label = file.name;
       let tracks;
@@ -1785,26 +1791,54 @@
       if (file.name.toLowerCase().endsWith('.json')) {
         payload = JSON.parse(text);
         tracks = normalizeJSON(payload);
-        if (payload?.service && sourceLabels[payload.service]) label = `${sourceLabels[payload.service]} · ${payload.collection?.name || 'избранное'}`;
+        if (payload?.service && Object.hasOwn(sourceLabels, payload.service)) label = `${sourceLabels[payload.service]} · ${payload.collection?.name || 'избранное'}`;
       } else {
         tracks = parseCSV(text);
       }
-      if (!tracks.length && !payload?.playlists?.length) throw new Error('В файле не нашёл треков с названием и исполнителем');
-      const sourceProvider = payload?.service && sourceLabels[payload.service] ? payload.service : state.sourceProvider;
+      const albumScope = window.MusicAlbumMatcher.albumsForScope(payload, 'all');
+      if (!tracks.length && !payload?.playlists?.length && !albumScope.albums?.rows?.length) throw new Error('В файле нет треков, плейлистов или подтверждённых альбомов');
+      const sourceProvider = payload?.service && Object.hasOwn(sourceLabels, payload.service) ? payload.service : 'file';
       loadTracks(tracks, label, {
         provider: sourceProvider,
         collectionName: payload?.collection?.name,
         collectionType: payload?.collection?.type,
         completeness: payload?.completeness,
         playlists: payload?.playlists,
-        ...(() => { const scope = window.MusicAlbumMatcher.albumsForScope(payload, 'all'); return { albums: scope.albums, albumsSkipped: scope.skipped }; })(),
+        albums: albumScope.albums,
+        albumsSkipped: albumScope.skipped,
       });
     } catch (error) {
       toast(error.message || 'Не удалось прочитать файл');
+    }
+  }
+
+  $('#uploadFileBtn').addEventListener('click', () => {
+    if (!$('#uploadFileBtn').disabled) $('#fileInput').click();
+  });
+  $('#fileInput').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    try {
+      await importUploadedFile(file);
     } finally {
       event.target.value = '';
     }
   });
+  const sourceCard = document.querySelector('section.card[aria-labelledby="source-heading"]');
+  if (sourceCard) {
+    const setDragState = (active) => sourceCard.classList.toggle('drag-over', active && !$('#uploadFileBtn').disabled);
+    sourceCard.addEventListener('dragenter', (event) => { event.preventDefault(); setDragState(true); });
+    sourceCard.addEventListener('dragover', (event) => { event.preventDefault(); setDragState(true); });
+    sourceCard.addEventListener('dragleave', (event) => {
+      if (!sourceCard.contains(event.relatedTarget)) setDragState(false);
+    });
+    sourceCard.addEventListener('drop', async (event) => {
+      event.preventDefault();
+      setDragState(false);
+      if ($('#uploadFileBtn').disabled) return;
+      const file = event.dataTransfer?.files?.[0];
+      if (file) await importUploadedFile(file);
+    });
+  }
 
   function requestAllLibraries(refresh = false, refreshProviders = null) {
     if (!window.crypto?.randomUUID) return Promise.reject(new Error('Этот браузер не поддерживает запрос к локальному расширению.'));
@@ -2093,6 +2127,29 @@
     trackPage = 0;
     renderTracks();
   });
+  $('#trackTextFilter')?.addEventListener('input', () => {
+    trackPage = 0;
+    renderTracks();
+  });
+  $('#trackTextFilter')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && event.target.value) {
+      event.preventDefault();
+      event.target.value = '';
+      trackPage = 0;
+      renderTracks();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const tag = String(document.activeElement?.tagName || '').toLowerCase();
+    if (['input', 'select', 'textarea'].includes(tag) || document.activeElement?.isContentEditable) return;
+    const filterInput = $('#trackTextFilter');
+    if (filterInput && !$('#trackTools')?.hidden) {
+      event.preventDefault();
+      filterInput.focus();
+      filterInput.select();
+    }
+  });
   $('#selectVisibleMatches').addEventListener('click', () => {
     const start = trackPage * trackPageSize;
     const visibleMatches = filteredTrackEntries().slice(start, start + trackPageSize)
@@ -2129,6 +2186,7 @@
     state.report = null;
     $('#trackStatusFilter').value = 'all';
     $('#trackSort').value = 'source';
+    if ($('#trackTextFilter')) $('#trackTextFilter').value = '';
     $('#report').classList.remove('show');
     $('#searchStatus').textContent = 'Поиск не запускался';
     $('#reviewSub').textContent = 'Загрузите список и найдите версии песен';
