@@ -17,6 +17,8 @@
   let lastScanDiagnostic = null;
   const scanQueryDiagnostics = new WeakMap();
   let lastQueryAt = 0;
+  let currentSpacingMs = 300;
+  const preferRestOperations = new Set();
   let queryStartQueue = Promise.resolve();
   let activeCommandId = '';
   const scanProgressWaiters = new Map();
@@ -162,22 +164,39 @@
     }
   }
 
+  function isSpotifyApiUrl(url) {
+    if (!url) return false;
+    return url.includes('/pathfinder/v2/query')
+      || url.includes('api-partner.spotify.com')
+      || url.includes('api.spotify.com/')
+      || url.includes('spclient.wg.spotify.com/');
+  }
+
+  function mergeSessionHeaders(authorization, clientToken, appPlatform) {
+    const nextAuth = authorization?.startsWith('Bearer ') ? authorization : (sessionHeaders?.authorization || '');
+    const nextClient = clientToken || sessionHeaders?.['client-token'] || '';
+    if (!nextAuth) return;
+    const changed = nextAuth !== sessionHeaders?.authorization || nextClient !== (sessionHeaders?.['client-token'] || '');
+    // Keep Web Player credentials only in this page's private closure. They are never
+    // posted to the extension or app; only normalized library records cross the bridge.
+    sessionHeaders = {
+      authorization: nextAuth,
+      ...(nextClient ? { 'client-token': nextClient } : {}),
+      'app-platform': appPlatform || sessionHeaders?.['app-platform'] || 'WebPlayer',
+    };
+    if (changed) sessionHeaderGeneration += 1;
+  }
+
   function inspectRequest(input, init) {
     const url = typeof input === 'string' ? input : input?.url || '';
-    if (!url.includes('/pathfinder/v2/query')) return;
+    if (!isSpotifyApiUrl(url)) return;
     const headers = getHeaderBag(input, init);
     const authorization = headers.get('authorization');
     const clientToken = headers.get('client-token');
-    if (authorization?.startsWith('Bearer ') && clientToken) {
-      // Keep Web Player credentials only in this page's private closure. They are never
-      // posted to the extension or app; only normalized library records cross the bridge.
-      sessionHeaders = {
-        authorization,
-        'client-token': clientToken,
-        'app-platform': headers.get('app-platform') || 'WebPlayer',
-      };
-      sessionHeaderGeneration += 1;
+    if (authorization?.startsWith('Bearer ') || clientToken) {
+      mergeSessionHeaders(authorization, clientToken, headers.get('app-platform'));
     }
+    if (!url.includes('/pathfinder/v2/query')) return;
     const body = typeof init?.body === 'string' ? init.body : null;
     if (!body) return;
     try {
@@ -193,6 +212,40 @@
     inspectRequest(input, init);
     return originalFetch.call(this, input, init);
   };
+
+  function readDomSessionToken() {
+    try {
+      const el = document.getElementById('session');
+      if (!el?.textContent) return null;
+      const parsed = JSON.parse(el.textContent);
+      if (parsed?.isAnonymous === false && typeof parsed?.accessToken === 'string' && parsed.accessToken.length > 20) {
+        return parsed.accessToken;
+      }
+    } catch { /* Ignore malformed or missing session script tag. */ }
+    return null;
+  }
+
+  async function probeWebPlayerToken() {
+    const domToken = readDomSessionToken();
+    if (domToken) {
+      mergeSessionHeaders(`Bearer ${domToken}`, null, 'WebPlayer');
+      return sessionHeaders;
+    }
+    try {
+      const response = await fetchWithTimeout(`${location.origin}/get_access_token?reason=transport&productType=web_player`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      }, 8000);
+      if (!response.ok) return null;
+      const payload = await response.json();
+      if (payload?.isAnonymous === false && typeof payload?.accessToken === 'string' && payload.accessToken.length > 20) {
+        mergeSessionHeaders(`Bearer ${payload.accessToken}`, null, 'WebPlayer');
+        return sessionHeaders;
+      }
+    } catch { /* Fallback probe is best-effort only. */ }
+    return null;
+  }
 
   function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -225,8 +278,16 @@
 
   async function waitForSession(timeoutMs = 12000) {
     const deadline = Date.now() + timeoutMs;
-    while (!sessionHeaders && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
-    if (!sessionHeaders) throw new Error('Spotify не передал активные заголовки сессии. Откройте «Любимые треки» и повторите.');
+    if (!sessionHeaders?.authorization) {
+      await probeWebPlayerToken();
+    }
+    while (!sessionHeaders?.authorization && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (!sessionHeaders?.authorization) {
+      await probeWebPlayerToken();
+    }
+    if (!sessionHeaders?.authorization) throw new Error('Spotify не передал активные заголовки сессии. Откройте «Любимые треки» и повторите.');
     return sessionHeaders;
   }
 
@@ -250,6 +311,7 @@
   }
 
   async function waitForRateLimit(waitMs, operationName) {
+    currentSpacingMs = Math.min(2000, Math.max(900, Math.round(currentSpacingMs * 1.5)));
     let remaining = waitMs;
     while (remaining > 0) {
       const interval = Math.min(remaining, 15000);
@@ -270,7 +332,7 @@
     queryStartQueue = new Promise((resolve) => { release = resolve; });
     await previous;
     try {
-      const spacing = 300 - (Date.now() - lastQueryAt);
+      const spacing = currentSpacingMs - (Date.now() - lastQueryAt);
       if (spacing > 0) await new Promise((resolve) => setTimeout(resolve, spacing));
       lastQueryAt = Date.now();
     } finally {
@@ -281,6 +343,9 @@
   async function query(operationName, variables) {
     const startedAt = Date.now();
     let headers = await waitForSession();
+    if (!headers['client-token']) {
+      throw Object.assign(new Error(`${operationName}: отсутствует client-token для Pathfinder.`), { code: 'missing_client_token' });
+    }
     let headerGeneration = sessionHeaderGeneration;
     let hash = queryHashes.get(operationName);
     if (!hash) throw new Error(`В bundle Spotify не найден query hash для ${operationName}.`);
@@ -443,6 +508,7 @@
   }
 
   async function readFavorites() {
+    if (preferRestOperations.has('fetchLibraryTracks')) return await readFavoritesViaRest();
     try {
       const tracksData = [];
       let total = null;
@@ -471,10 +537,12 @@
       }
       return { tracks, total };
     } catch (graphqlError) {
-      if (graphqlError?.status === 401) throw graphqlError;
+      if (graphqlError?.status === 401 || graphqlError?.status === 429) throw graphqlError;
       const savedDiag = lastScanDiagnostic;
       try {
-        return await readFavoritesViaRest();
+        const result = await readFavoritesViaRest();
+        preferRestOperations.add('fetchLibraryTracks');
+        return result;
       } catch {
         lastScanDiagnostic = savedDiag;
         throw graphqlError;
@@ -509,6 +577,7 @@
   }
 
   async function readPlaylists() {
+    if (preferRestOperations.has('libraryV3')) return await readPlaylistsViaRest();
     try {
       const playlists = [];
       const seenIds = new Set();
@@ -548,17 +617,21 @@
       }
       // If libraryV3 returned items but zero recognized playlists (schema change), fall back to REST API.
       if (total > 0 && playlists.length === 0 && nonPlaylistRows === seenRows) {
-        return await readPlaylistsViaRest();
+        const result = await readPlaylistsViaRest();
+        preferRestOperations.add('libraryV3');
+        return result;
       }
       if (seenRows !== total) {
         failScanShape('libraryV3', { offset: lastOffset, limit: 50 }, 'catalog_count_mismatch', 'Число или уникальность плейлистов Spotify не сошлись с totalCount.', lastPageData);
       }
       return playlists;
     } catch (graphqlError) {
-      if (graphqlError?.status === 401) throw graphqlError;
+      if (graphqlError?.status === 401 || graphqlError?.status === 429) throw graphqlError;
       const savedDiag = lastScanDiagnostic;
       try {
-        return await readPlaylistsViaRest();
+        const result = await readPlaylistsViaRest();
+        preferRestOperations.add('libraryV3');
+        return result;
       } catch {
         lastScanDiagnostic = savedDiag;
         throw graphqlError;
@@ -593,6 +666,7 @@
   }
 
   async function readPlaylist(playlist) {
+    if (preferRestOperations.has('fetchPlaylistContents')) return await readPlaylistViaRest(playlist);
     try {
       const rows = [];
       let total = null;
@@ -637,10 +711,12 @@
       if (rows.length !== playlistTotal) failScanShape('fetchPlaylistContents', { offset: lastOffset, limit: pageSize }, 'item_count_mismatch', 'Не все элементы плейлиста удалось прочитать.', lastPageData);
       return { ...playlist, trackCount: tracks.length, complete: true, tracks, ...(skippedNonTrackCount ? { skippedNonTrackCount } : {}) };
     } catch (graphqlError) {
-      if (graphqlError?.status === 401) throw graphqlError;
+      if (graphqlError?.status === 401 || graphqlError?.status === 429) throw graphqlError;
       const savedDiag = lastScanDiagnostic;
       try {
-        return await readPlaylistViaRest(playlist);
+        const result = await readPlaylistViaRest(playlist);
+        preferRestOperations.add('fetchPlaylistContents');
+        return result;
       } catch {
         lastScanDiagnostic = savedDiag;
         throw graphqlError;
@@ -833,7 +909,7 @@
         if (code === 'request_timeout') throw error;
         throw new Error('Не удалось выполнить запрос Spotify. Повторите операцию.');
       }
-      if (response.status === 429 && retries < 4) {
+      if (response.status === 429 && retries < 6) {
         const retryAfter = retryAfterDelay(response.headers?.get?.('retry-after'));
         const waitMs = retryAfter === null ? 1000 * (2 ** retries) : retryAfter;
         retries += 1;
@@ -845,6 +921,7 @@
         const message = 'Spotify отклонил запрос. Проверяем, обновилась ли сессия страницы…';
         if (activeCommandId) transferProgress(message);
         else await providerProgress('auth-refresh', message);
+        await probeWebPlayerToken();
         for (let attempt = 0; attempt < 32 && sessionHeaderGeneration <= headerGeneration; attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
