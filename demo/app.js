@@ -2413,29 +2413,200 @@
     }
   });
 
+  const runtimeDebugEvents = [];
+  function recordDebugEvent(category, message, meta = null) {
+    runtimeDebugEvents.push({
+      at: new Date().toISOString(),
+      category: String(category || 'app').slice(0, 40),
+      message: String(message || '').slice(0, 300),
+      ...(meta ? { meta } : {}),
+    });
+    if (runtimeDebugEvents.length > 80) runtimeDebugEvents.splice(0, runtimeDebugEvents.length - 80);
+  }
+
+  window.addEventListener('error', (event) => {
+    recordDebugEvent('window_error', event?.message || 'Unhandled error');
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    recordDebugEvent('unhandled_rejection', event?.reason?.message || String(event?.reason || 'Unhandled rejection'));
+  });
+
+  function collectSanitizedDiagnostics() {
+    const matcher = window.MusicDeepSeekMatcher;
+    const cfg = matcher?.loadConfig?.() || {};
+    const providerSummary = {};
+    for (const [id, status] of Object.entries(state.libraryStatuses || {})) {
+      providerSummary[id] = {
+        status: status?.status || 'unknown',
+        phase: status?.phase || null,
+        cached: Boolean(status?.cached),
+        stale: Boolean(status?.stale),
+        partialScope: status?.partialScope || null,
+        message: String(status?.message || '').slice(0, 260),
+      };
+    }
+    const job = state.unresolvedTransferJob;
+    const raw = {
+      version: typeof chrome !== 'undefined' && chrome?.runtime?.getManifest ? chrome.runtime.getManifest().version : 'web-demo',
+      environment: extensionApp ? 'extension-app' : 'web-demo',
+      theme: document.documentElement.dataset.theme || 'dark',
+      storefront: $('#storefront')?.value || null,
+      sourceProvider: state.sourceProvider || null,
+      targetProvider: state.targetProvider || null,
+      collectionType: state.collectionType || null,
+      providers: providerSummary,
+      matching: {
+        loaded: Boolean(state.loaded),
+        totalTracks: state.tracks.length,
+        matched: state.tracks.filter((t) => Boolean(t.match) && !t.userExcluded).length,
+        ambiguous: state.tracks.filter((t) => t.searched && !t.match && t.matches?.length > 0 && !t.userExcluded).length,
+        missing: state.tracks.filter((t) => t.searched && !t.matches?.length && !t.searchError).length,
+        searchErrors: state.tracks.filter((t) => Boolean(t.searchError)).length,
+        totalAlbums: state.albums.length,
+        albumErrors: state.albums.filter((a) => Boolean(a.searchError)).length,
+      },
+      unresolvedTransferJob: job ? {
+        status: job.status || null,
+        operations: job.recoveryPlan?.operations?.length ?? 0,
+        mappings: job.recoveryPlan?.collectionMappings?.length ?? 0,
+        phase: job.progress?.phase || null,
+        error: String(job.error || '').slice(0, 260) || null,
+      } : null,
+      deepseek: {
+        enabled: Boolean(cfg.enabled),
+        keyConfigured: Boolean(cfg.apiKey),
+        model: cfg.model || 'deepseek-chat',
+        budget: cfg.budget || 50,
+        autoSelect: Boolean(cfg.autoSelect),
+      },
+      events: runtimeDebugEvents.slice(-50),
+    };
+    return matcher?.buildSanitizedDebugLog ? matcher.buildSanitizedDebugLog(raw) : raw;
+  }
+
+  function downloadDebugLog() {
+    const payload = collectSanitizedDiagnostics();
+    const json = JSON.stringify(payload, null, 2);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `music-importer-debug-${stamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    recordDebugEvent('debug_log', 'Exported sanitized debug log');
+    toast('Обезличенный debug-журнал скачан');
+  }
+
+  async function copyDebugLog() {
+    const json = JSON.stringify(collectSanitizedDiagnostics(), null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      recordDebugEvent('debug_log', 'Copied sanitized debug log');
+      toast('Обезличенный debug-журнал скопирован');
+    } catch {
+      downloadDebugLog();
+    }
+  }
+
+  $('#downloadDebugLogBtn')?.addEventListener('click', downloadDebugLog);
+  $('#copyDebugLogBtn')?.addEventListener('click', () => { void copyDebugLog(); });
+
   let deepseekAbortController = null;
+  let deepseekLastStatus = '';
+  function setDeepseekStatus(text) {
+    deepseekLastStatus = String(text || '');
+    if ($('#deepseekStatus')) $('#deepseekStatus').textContent = deepseekLastStatus;
+  }
+  function renderDeepseekDiagnosis(diagnosis) {
+    const box = $('#deepseekDiagnosis');
+    if (!box) return;
+    if (!diagnosis) {
+      box.hidden = true;
+      box.textContent = '';
+      return;
+    }
+    box.hidden = false;
+    box.textContent = '';
+    if (diagnosis.summary) {
+      const p = document.createElement('p');
+      p.style.margin = '0';
+      p.textContent = diagnosis.summary;
+      box.appendChild(p);
+    }
+    if (diagnosis.causes?.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'ai-diagnosis-list';
+      for (const cause of diagnosis.causes) {
+        const li = document.createElement('li');
+        li.textContent = cause;
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+    }
+    if (diagnosis.actions?.length) {
+      const actionsRow = document.createElement('div');
+      actionsRow.className = 'ai-diagnosis-actions';
+      for (const action of diagnosis.actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'secondary';
+        btn.textContent = action.label;
+        if (action.detail) btn.title = action.detail;
+        btn.addEventListener('click', () => { void executeDiagnosisAction(action.id); });
+        actionsRow.appendChild(btn);
+      }
+      box.appendChild(actionsRow);
+    }
+  }
+
+  async function executeDiagnosisAction(actionId) {
+    recordDebugEvent('deepseek_action', `Execute recovery action: ${actionId}`);
+    if (actionId === 'recheck_spotify') return scanOpenAccounts(false, ['spotify'], true);
+    if (actionId === 'recheck_zvuk') return scanOpenAccounts(false, ['zvuk'], true);
+    if (actionId === 'recheck_yandex') return scanOpenAccounts(false, ['yandex-music'], true);
+    if (actionId === 'recheck_apple') return scanOpenAccounts(false, ['apple-music'], true);
+    if (actionId === 'recheck_all') return scanOpenAccounts(false, null, true);
+    if (actionId === 'clear_match_cache') { $('#clearMatchCache')?.click(); return; }
+    if (actionId === 'retry_missing_ai') { $('#deepseekRepairMissingBtn')?.click(); return; }
+    if (actionId === 'download_debug_log') { downloadDebugLog(); return; }
+  }
+
   function refreshDeepseekControls() {
     const matcher = window.MusicDeepSeekMatcher;
     const enabledBox = $('#deepseekEnabled');
     const keyInput = $('#deepseekApiKey');
+    const testBtn = $('#testDeepseekBtn');
     const rerankBtn = $('#deepseekRerankBtn');
+    const missingBtn = $('#deepseekRepairMissingBtn');
+    const diagnoseBtn = $('#deepseekDiagnoseBtn');
     const cancelBtn = $('#cancelDeepseekBtn');
     const statusEl = $('#deepseekStatus');
     if (!matcher || !enabledBox || !keyInput || !rerankBtn) return;
     const cfg = matcher.loadConfig();
     const ambiguousCount = state.tracks.filter((track) => track.searched && !track.match && track.matches?.length > 0 && !track.userExcluded).length;
+    const missingCount = state.tracks.filter((track) => track.searched && !track.match && !track.matches?.length && !track.userExcluded).length;
     const running = Boolean(deepseekAbortController);
-    rerankBtn.disabled = running || state.searching || state.transferInProgress || !cfg.enabled || !cfg.apiKey || ambiguousCount === 0;
+    const hasKey = Boolean(cfg.apiKey);
+    const ready = !running && !state.searching && !state.transferInProgress && cfg.enabled && hasKey;
+    if (testBtn) testBtn.disabled = running || !hasKey;
+    rerankBtn.disabled = !ready || ambiguousCount === 0;
     rerankBtn.textContent = ambiguousCount ? `Разобрать спорные (${Math.min(ambiguousCount, cfg.budget)})` : 'Разобрать спорные';
+    if (missingBtn) {
+      missingBtn.disabled = !ready || !state.targetProvider || missingCount === 0;
+      missingBtn.textContent = missingCount ? `Найти ненайденные (${Math.min(missingCount, cfg.budget)})` : 'Найти ненайденные';
+    }
+    if (diagnoseBtn) diagnoseBtn.disabled = running || !cfg.enabled || !hasKey;
     if (cancelBtn) cancelBtn.hidden = !running;
     if (statusEl && !running) {
       statusEl.textContent = !cfg.enabled
         ? 'Выключено (используется локальное сопоставление).'
-        : !cfg.apiKey
-          ? 'Введите API-ключ DeepSeek для разбора спорных совпадений.'
-          : ambiguousCount
-            ? `Готово к разбору спорных: ${ambiguousCount} (лимит ${cfg.budget} за запуск).`
-            : 'Спорных треков с кандидатами пока нет.';
+        : !hasKey
+          ? 'Введите API-ключ DeepSeek и нажмите «Проверить ключ».'
+          : deepseekLastStatus || `Модель: ${cfg.model} · лимит ${cfg.budget} · спорных: ${ambiguousCount} · ненайденных: ${missingCount}.`;
     }
   }
 
@@ -2443,25 +2614,70 @@
     const initialCfg = window.MusicDeepSeekMatcher.loadConfig();
     $('#deepseekEnabled').checked = initialCfg.enabled;
     $('#deepseekApiKey').value = initialCfg.apiKey;
+    if ($('#deepseekModel')) $('#deepseekModel').value = initialCfg.model;
+    if ($('#deepseekBudget')) $('#deepseekBudget').value = String(initialCfg.budget);
+    if ($('#deepseekAutoSelect')) $('#deepseekAutoSelect').checked = initialCfg.autoSelect;
+
     const persistDeepseek = () => {
+      deepseekLastStatus = '';
       window.MusicDeepSeekMatcher.saveConfig({
         enabled: $('#deepseekEnabled').checked,
         apiKey: $('#deepseekApiKey').value,
+        model: $('#deepseekModel')?.value || 'deepseek-chat',
+        budget: Number($('#deepseekBudget')?.value) || 50,
+        autoSelect: Boolean($('#deepseekAutoSelect')?.checked),
       });
       refreshDeepseekControls();
     };
     $('#deepseekEnabled').addEventListener('change', persistDeepseek);
     $('#deepseekApiKey').addEventListener('input', persistDeepseek);
+    $('#deepseekApiKey').addEventListener('change', persistDeepseek);
+    $('#deepseekModel')?.addEventListener('change', persistDeepseek);
+    $('#deepseekBudget')?.addEventListener('change', persistDeepseek);
+    $('#deepseekAutoSelect')?.addEventListener('change', persistDeepseek);
+
     $('#clearDeepseekKey')?.addEventListener('click', () => {
+      deepseekLastStatus = '';
       window.MusicDeepSeekMatcher.clearApiKey();
       $('#deepseekEnabled').checked = false;
       $('#deepseekApiKey').value = '';
+      renderDeepseekDiagnosis(null);
       refreshDeepseekControls();
       toast('Ключ DeepSeek удалён');
     });
+
     $('#cancelDeepseekBtn')?.addEventListener('click', () => {
       deepseekAbortController?.abort();
     });
+
+    $('#testDeepseekBtn')?.addEventListener('click', async () => {
+      if (deepseekAbortController) return;
+      const cfg = window.MusicDeepSeekMatcher.loadConfig();
+      if (!cfg.apiKey) return;
+      deepseekAbortController = new AbortController();
+      refreshDeepseekControls();
+      setDeepseekStatus(`Проверяем подключение к ${cfg.model}…`);
+      try {
+        const res = await window.MusicDeepSeekMatcher.testConnection({
+          apiKey: cfg.apiKey,
+          model: cfg.model,
+          signal: deepseekAbortController.signal,
+        });
+        recordDebugEvent('deepseek_test', `Connection OK (${res.model}, ${res.latencyMs}ms)`);
+        setDeepseekStatus(`Подключено: ${res.model} (${res.latencyMs} мс).`);
+        toast(`DeepSeek подключён (${res.model})`);
+      } catch (error) {
+        if (error?.name !== 'AbortError') {
+          recordDebugEvent('deepseek_test_error', error?.message || 'Connection failed');
+          setDeepseekStatus(error?.message || 'Ошибка подключения DeepSeek.');
+          toast(error?.message || 'Не удалось проверить ключ DeepSeek.');
+        }
+      } finally {
+        deepseekAbortController = null;
+        refreshDeepseekControls();
+      }
+    });
+
     $('#deepseekRerankBtn')?.addEventListener('click', async () => {
       if (deepseekAbortController || state.searching || state.transferInProgress) return;
       const cfg = window.MusicDeepSeekMatcher.loadConfig();
@@ -2478,28 +2694,30 @@
         for (const track of ambiguous) {
           if (deepseekAbortController.signal.aborted) break;
           processed += 1;
-          if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `DeepSeek проверяет ${processed} из ${ambiguous.length}…`;
+          if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `DeepSeek (${cfg.model}) проверяет спорный ${processed} из ${ambiguous.length}…`;
           try {
             const result = await window.MusicDeepSeekMatcher.rerankAmbiguousTrack({
               sourceTrack: track,
               candidates: track.matches,
               apiKey: cfg.apiKey,
               model: cfg.model,
+              minConfidence: cfg.minConfidence,
               signal: deepseekAbortController.signal,
             });
             if (result?.selectedId) {
               const picked = track.matches.find((candidate) => String(candidate.trackId ?? candidate.providerId ?? candidate.id ?? '') === result.selectedId);
               if (picked) {
                 track.match = picked;
-                track.selected = true;
-                track.autoMatched = false;
+                track.selected = cfg.autoSelect ? result.confidence >= 0.85 : true;
+                track.autoMatched = Boolean(cfg.autoSelect && result.confidence >= 0.85);
                 track.matchReason = 'deepseek_suggested';
-                track.matchConfidence = result.confidence || 0.75;
+                track.matchConfidence = result.confidence || 0.78;
                 suggested += 1;
               }
             }
           } catch (error) {
             if (error?.name === 'AbortError') break;
+            recordDebugEvent('deepseek_rerank_error', error?.message || 'Rerank failed');
             if (Number(error?.status) === 401 || Number(error?.status) === 402) {
               toast(error.status === 401 ? 'Неверный API-ключ DeepSeek.' : 'Недостаточно средств на балансе DeepSeek.');
               break;
@@ -2509,6 +2727,119 @@
         renderTracks();
         updateCounts();
         toast(suggested ? `DeepSeek предложил совпадения: ${suggested} из ${processed} (проверьте перед переносом).` : `DeepSeek проверил ${processed} спорных треков без новых совпадений.`);
+      } finally {
+        deepseekAbortController = null;
+        refreshDeepseekControls();
+      }
+    });
+
+    $('#deepseekRepairMissingBtn')?.addEventListener('click', async () => {
+      if (deepseekAbortController || state.searching || state.transferInProgress || !state.targetProvider) return;
+      const cfg = window.MusicDeepSeekMatcher.loadConfig();
+      if (!cfg.enabled || !cfg.apiKey) return;
+      const missing = state.tracks
+        .filter((track) => track.searched && !track.match && !track.matches?.length && !track.userExcluded)
+        .slice(0, cfg.budget);
+      if (!missing.length) return;
+      deepseekAbortController = new AbortController();
+      refreshDeepseekControls();
+      let found = 0;
+      let processed = 0;
+      try {
+        const adapter = targetAdapter();
+        const storefront = $('#storefront')?.value;
+        for (const track of missing) {
+          if (deepseekAbortController.signal.aborted) break;
+          processed += 1;
+          if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `DeepSeek подбирает запрос ${processed} из ${missing.length}…`;
+          try {
+            const { queries } = await window.MusicDeepSeekMatcher.suggestSearchQueries({
+              sourceTrack: track,
+              apiKey: cfg.apiKey,
+              model: cfg.model,
+              signal: deepseekAbortController.signal,
+            });
+            const mergedById = new Map();
+            for (const q of queries || []) {
+              if (deepseekAbortController.signal.aborted) break;
+              const probeTrack = { ...track, title: q, artist: '', isrc: '' };
+              const [searchResult] = await window.MusicTransferEngine.searchMany(adapter, [probeTrack], {
+                context: { storefront },
+              });
+              for (const cand of searchResult?.candidates || []) {
+                const id = String(cand.trackId ?? cand.providerId ?? cand.id ?? '');
+                if (id && !mergedById.has(id)) mergedById.set(id, cand);
+              }
+            }
+            const candidates = [...mergedById.values()];
+            if (candidates.length) {
+              track.matches = candidates;
+              track.searchError = false;
+              applySuggestion(track);
+              if (!track.match) {
+                const reranked = await window.MusicDeepSeekMatcher.rerankAmbiguousTrack({
+                  sourceTrack: track,
+                  candidates,
+                  apiKey: cfg.apiKey,
+                  model: cfg.model,
+                  minConfidence: cfg.minConfidence,
+                  signal: deepseekAbortController.signal,
+                });
+                if (reranked?.selectedId) {
+                  const picked = candidates.find((c) => String(c.trackId ?? c.providerId ?? c.id ?? '') === reranked.selectedId);
+                  if (picked) {
+                    track.match = picked;
+                    track.selected = cfg.autoSelect ? reranked.confidence >= 0.85 : true;
+                    track.autoMatched = Boolean(cfg.autoSelect && reranked.confidence >= 0.85);
+                    track.matchReason = 'deepseek_query_repair';
+                    track.matchConfidence = reranked.confidence || 0.78;
+                  }
+                }
+              }
+              if (track.match || track.matches.length) found += 1;
+            }
+          } catch (error) {
+            if (error?.name === 'AbortError') break;
+            recordDebugEvent('deepseek_repair_error', error?.message || 'Query repair failed');
+            if (Number(error?.status) === 401 || Number(error?.status) === 402) {
+              toast(error.status === 401 ? 'Неверный API-ключ DeepSeek.' : 'Недостаточно средств на балансе DeepSeek.');
+              break;
+            }
+          }
+        }
+        renderTracks();
+        updateCounts();
+        toast(found ? `DeepSeek нашёл кандидатов для ${found} из ${processed} ненайденных треков.` : `DeepSeek проверил ${processed} ненайденных треков, новых кандидатов не нашлось.`);
+      } finally {
+        deepseekAbortController = null;
+        refreshDeepseekControls();
+      }
+    });
+
+    $('#deepseekDiagnoseBtn')?.addEventListener('click', async () => {
+      if (deepseekAbortController) return;
+      const cfg = window.MusicDeepSeekMatcher.loadConfig();
+      if (!cfg.enabled || !cfg.apiKey) return;
+      deepseekAbortController = new AbortController();
+      refreshDeepseekControls();
+      if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `DeepSeek (${cfg.model}) анализирует ошибки и журнал…`;
+      try {
+        const diagnostics = collectSanitizedDiagnostics();
+        const result = await window.MusicDeepSeekMatcher.diagnoseErrors({
+          diagnostics,
+          apiKey: cfg.apiKey,
+          model: cfg.model,
+          signal: deepseekAbortController.signal,
+        });
+        renderDeepseekDiagnosis(result);
+        recordDebugEvent('deepseek_diagnose', `Diagnosis completed (${result.actions.length} actions)`);
+        if ($('#deepseekStatus')) $('#deepseekStatus').textContent = `Диагностика готова (${result.model}).`;
+      } catch (error) {
+        if (error?.name !== 'AbortError') {
+          recordDebugEvent('deepseek_diagnose_error', error?.message || 'Diagnosis failed');
+          if ($('#deepseekStatus')) $('#deepseekStatus').textContent = error?.message || 'Не удалось разобрать ошибки.';
+          toast(error?.message || 'Ошибка диагностики DeepSeek.');
+        }
       } finally {
         deepseekAbortController = null;
         refreshDeepseekControls();

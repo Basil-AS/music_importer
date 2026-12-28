@@ -1583,6 +1583,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   }
 }
 
+.debug-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin-top:10px
+}
+
 .ai-assist {
   margin:14px 0 8px;
   padding-top:12px;
@@ -1603,6 +1611,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   margin-top:10px
 }
 
+.ai-grid {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:8px
+}
+
 .ai-field {
   display:grid;
   gap:5px;
@@ -1610,7 +1624,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   font-size:12px
 }
 
-.ai-field input {
+.ai-field input,
+.ai-field select {
   width:100%;
   min-height:36px;
   background:var(--control-bg);
@@ -1628,12 +1643,48 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   gap:8px
 }
 
+.ai-diagnosis {
+  display:grid;
+  gap:8px;
+  padding:10px 12px;
+  border-radius:10px;
+  border:1px solid #ffffff18;
+  background:#ffffff06;
+  font-size:12.5px;
+  color:var(--text)
+}
+
+.ai-diagnosis[hidden] {
+  display:none
+}
+
+.ai-diagnosis-list {
+  margin:0;
+  padding-left:16px;
+  display:grid;
+  gap:4px;
+  color:var(--muted);
+  font-size:12px
+}
+
+.ai-diagnosis-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px
+}
+
 :root[data-theme="light"] .ai-assist {
   border-top-color:#00000014
 }
 
-:root[data-theme="light"] .ai-field input {
+:root[data-theme="light"] .ai-field input,
+:root[data-theme="light"] .ai-field select {
   background:#ffffff;
   border-color:#d4d6de;
   color:#14161c
+}
+
+:root[data-theme="light"] .ai-diagnosis {
+  border-color:#00000018;
+  background:#f4f5f8
 }

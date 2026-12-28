@@ -111,3 +111,72 @@ test('DeepSeek matcher validates candidate ID, sends minimal metadata only, and 
   assert.equal(invalidIdResult.selectedId, null);
   assert.equal(invalidIdResult.reason, 'rejected_invalid_id');
 });
+
+test('DeepSeek supports model selection, connection test, query suggestions, error diagnosis allowlist, and debug log redaction', async () => {
+  // 1. Reasoner model omits temperature/response_format and parses fenced JSON
+  let reasonerBody = null;
+  const conn = await deepseek.testConnection({
+    apiKey: 'sk-test-123456789',
+    model: 'deepseek-reasoner',
+    fetchImpl: async (_url, init) => {
+      reasonerBody = JSON.parse(init.body);
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        async json() { return { model: 'deepseek-reasoner', choices: [{ message: { content: '```json\n{"ok":true}\n```' } }] }; },
+      };
+    },
+  });
+  assert.equal(conn.ok, true);
+  assert.equal(reasonerBody.model, 'deepseek-reasoner');
+  assert.equal('temperature' in reasonerBody, false);
+
+  // 2. Query suggestions for missing tracks
+  const suggested = await deepseek.suggestSearchQueries({
+    sourceTrack: { title: 'Звезда по имени Солнце (Remastered 2012)', artist: 'Кино' },
+    apiKey: 'sk-test-123456789',
+    model: 'deepseek-chat',
+    fetchImpl: async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      async json() { return { choices: [{ message: { content: JSON.stringify({ queries: ['Kino Zvezda po imeni Solntse', 'Кино Звезда по имени Солнце', 'Extra ignored'] }) } }] }; },
+    }),
+  });
+  assert.deepEqual(suggested.queries, ['Kino Zvezda po imeni Solntse', 'Кино Звезда по имени Солнце']);
+
+  // 3. Error diagnosis filters actions to allowlist and strips secrets from diagnostics
+  let diagBody = null;
+  const diag = await deepseek.diagnoseErrors({
+    diagnostics: {
+      providers: { spotify: { status: 'failed', message: 'Bearer secretToken12345 failed' } },
+      apiKey: 'sk-supersecretkey999',
+      authorization: 'Bearer abcdef123456',
+    },
+    apiKey: 'sk-test-123456789',
+    fetchImpl: async (_url, init) => {
+      diagBody = JSON.parse(init.body);
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        async json() {
+          return {
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  summary: 'Spotify отклонил сессию',
+                  causes: ['Истёк токен вкладки'],
+                  actions: [
+                    { id: 'recheck_spotify', label: 'Перепроверить Spotify', detail: 'Обновит сессию' },
+                    { id: 'evil_shell_exec', label: 'Bad', detail: 'Should be stripped' },
+                  ],
+                }),
+              },
+            }],
+          };
+        },
+      };
+    },
+  });
+  assert.equal(diag.summary, 'Spotify отклонил сессию');
+  assert.equal(diag.actions.length, 1);
+  assert.equal(diag.actions[0].id, 'recheck_spotify');
+  const sentStr = JSON.stringify(diagBody);
+  assert.doesNotMatch(sentStr, /secretToken12345|sk-supersecretkey999|abcdef123456/);
+});

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0
+
+Experimental prerelease. Live account verification is still required.
+
+- Fix Spotify session capture across `api.spotify.com` / `spclient.wg.spotify.com` and add same-origin Web Player token fallback (`open.spotify.com/get_access_token` / `#session`), eliminating false missing-header errors on already open tabs.
+- Make Spotify REST fallback sticky per operation (`fetchLibraryTracks`, `libraryV3`, `fetchPlaylistContents`) so stale Pathfinder hashes are never retried on every playlist, and add adaptive request pacing after `HTTP 429` with up to 6 retries.
+- Expand optional DeepSeek AI panel with model selector (`deepseek-chat`, `deepseek-reasoner`), per-run budget cap (`25`–`200`), auto-select toggle, live API key test, missing-track query repair with catalog re-search, and sanitized error diagnosis with one-click recovery actions.
+- Add sanitized debug log export (download JSON and copy to clipboard) that strips all tokens, cookies, API keys, and sensitive headers.
+
 ## 0.18.0
 
 Experimental prerelease. Live account verification is still required.
