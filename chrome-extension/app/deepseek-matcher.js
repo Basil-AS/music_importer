@@ -79,6 +79,7 @@
           budget: DEFAULT_BUDGET,
           minConfidence: DEFAULT_MIN_CONFIDENCE,
           autoSelect: false,
+          autoRunAfterSearch: true,
         };
       }
       const parsed = JSON.parse(raw);
@@ -89,6 +90,7 @@
         budget: normalizeBudget(parsed?.budget),
         minConfidence: normalizeMinConfidence(parsed?.minConfidence),
         autoSelect: parsed?.autoSelect === true,
+        autoRunAfterSearch: parsed?.autoRunAfterSearch !== false,
       };
     } catch {
       return {
@@ -98,6 +100,7 @@
         budget: DEFAULT_BUDGET,
         minConfidence: DEFAULT_MIN_CONFIDENCE,
         autoSelect: false,
+        autoRunAfterSearch: true,
       };
     }
   }
@@ -111,6 +114,7 @@
         budget: normalizeBudget(config?.budget),
         minConfidence: normalizeMinConfidence(config?.minConfidence),
         autoSelect: Boolean(config?.autoSelect),
+        autoRunAfterSearch: config?.autoRunAfterSearch !== false,
       };
       storage?.setItem?.(STORAGE_KEY, JSON.stringify(normalized));
       return normalized;

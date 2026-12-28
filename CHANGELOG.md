@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0
+
+Experimental prerelease. Live account verification is still required.
+
+- Eliminate UI lag on large libraries (10,000+ tracks): replace 8x per-render filter passes with single-pass `updateCounts()`, precompute per-track search haystack, and debounce quick filter input (`150ms`).
+- Overhaul UI/UX: widen sticky right sidebar (`340px`) so target provider dropdown never truncates, fix two-line wrapping on track status badges, replace stacked underlined links with crisp inline `[input][Искать][AI]` track controls and modern pill buttons, and improve visual hierarchy across dark and light themes.
+- Make DeepSeek work everywhere automatically after entering an API key: auto-enable on key paste, show live `#deepseekTopPill` status in the header, add per-track `AI` button on every track row, and automatically assist on ambiguous/missing tracks after catalog search finishes (`autoRunAfterSearch`).
+
 ## 0.19.0
 
 Experimental prerelease. Live account verification is still required.
